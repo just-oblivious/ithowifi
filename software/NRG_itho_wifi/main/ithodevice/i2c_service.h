@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -99,6 +100,63 @@ namespace i2csvc
     r.payload = buf + 6;
     r.ok = checksum(buf, r.len + 6) == buf[r.len + 6];
     return r;
+  }
+
+  // ---------- manual operation (4F30, HRU 250/300) ----------
+  // Write data: [index][value BE32][13 x 00][enable]; index 0 = hold time in seconds of all overrides together.
+  // Reply data: [index][value BE32][min BE32][max BE32][step BE32][datatype][enabled]; for index 0 value = seconds left.
+  constexpr uint16_t CLASS_MANUAL_OP = 0x4F30;
+  constexpr size_t MANUAL_OP_LEN = 19;
+  constexpr uint8_t DATATYPE_TEMP = 0x91; // signed, 2 bytes, 0.1 degrees C
+
+  // Temperature sensors, index 1..8
+  inline const char *const tempSensorNames[]{"return", "outside", "supply", "cec", "blend", "blend_heated", "waste", "waste_heated"};
+  constexpr uint8_t TEMP_SENSOR_COUNT = sizeof(tempSensorNames) / sizeof(tempSensorNames[0]);
+
+  // 4F30 index of a sensor name, 0 if unknown
+  inline uint8_t tempSensorIndex(const char *name)
+  {
+    for (uint8_t i = 0; name && i < TEMP_SENSOR_COUNT; i++)
+      if (strcmp(name, tempSensorNames[i]) == 0)
+        return i + 1;
+    return 0;
+  }
+
+  // Degrees C to the raw value; false outside -20..70, the unit does not check the range itself
+  inline bool tempOverrideRaw(float temp, int16_t &raw)
+  {
+    if (!(temp >= -20.0f && temp <= 70.0f)) // also false for NaN
+      return false;
+    raw = static_cast<int16_t>(temp * 10.0f + (temp < 0 ? -0.5f : 0.5f));
+    return true;
+  }
+
+  inline void manualOpWrite(uint8_t (&out)[MANUAL_OP_LEN], uint8_t index, uint32_t value, bool enable)
+  {
+    memset(out, 0, sizeof(out));
+    out[0] = index;
+    for (int i = 0; i < 4; i++)
+      out[1 + i] = static_cast<uint8_t>(value >> (24 - 8 * i));
+    out[MANUAL_OP_LEN - 1] = enable ? 1 : 0;
+  }
+
+  struct ManualOpItem
+  {
+    uint8_t index = 0;
+    uint32_t value = 0;
+    uint8_t datatype = 0;
+    bool enabled = false;
+  };
+
+  inline bool decodeManualOp(const uint8_t *p, size_t len, ManualOpItem &out)
+  {
+    if (!p || len != MANUAL_OP_LEN)
+      return false;
+    out.index = p[0];
+    out.value = static_cast<uint32_t>(p[1]) << 24 | static_cast<uint32_t>(p[2]) << 16 | static_cast<uint32_t>(p[3]) << 8 | p[4];
+    out.datatype = p[17];
+    out.enabled = p[18] == 1;
+    return true;
   }
 
   // 90E0/10E0 device type payload: [?][manufacturer group][device group][device id][hw version][fw version]...[name from byte 17]

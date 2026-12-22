@@ -176,3 +176,25 @@ class TestMqttResponseFormat:
         """Restore fan to low after tests."""
         mqtt_response_client.publish(MQTT_CMD_TOPIC, json.dumps({"command": "low"}))
         time.sleep(1)
+
+
+class TestMqttTempOverrideRefused:
+    """HRU 250/300 temperature sensor override: only refused commands, so nothing is sent to the unit."""
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            {"temp_override": "no_such_sensor", "temp_override_value": 5.0},
+            {"temp_override": "outside"},
+            {"temp_override": "outside", "temp_override_value": 70.5},
+            {"temp_override": "all", "temp_override_value": 5.0},
+        ],
+    )
+    def test_refused(self, mqtt_response_client, command):
+        collector = ResponseCollector(mqtt_response_client, MQTT_RESPONSE_TOPIC)
+        mqtt_response_client.publish(MQTT_CMD_TOPIC, json.dumps(command))
+        msgs = [m for m in collector.wait() if isinstance(m, dict) and m.get("command") == "temp_override"]
+
+        assert msgs, "No response for temp_override"
+        assert msgs[-1]["status"] == "fail"
+        assert msgs[-1].get("message")

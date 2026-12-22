@@ -1,6 +1,8 @@
 #include "api/WebAPIv2.h"
 #include <cmath>
 #include "tasks/task_web.h"
+#include "ithodevice/SensorOverride.h"
+#include "ithodevice/i2c_service.h"
 
 // Process functions for the REST API v2 endpoints.
 // Called by the REST route handlers in WebAPIv2Rest.cpp.
@@ -1101,5 +1103,66 @@ ApiResponse::api_response_status_t processSetOutsideTemperature(JsonObject param
   }
 
   setSettingCE30(temporary, static_cast<uint16_t>(static_cast<int16_t>(lroundf(temp * 100))), valid_until, updateweb);
+  return ApiResponse::status::SUCCESS;
+}
+
+// Overrides a temperature sensor of an HRU 250/300 ("temp_override" with "temp_override_value"),
+// or gives it back to the unit ("temp_override_release", also for "all").
+// Success means the command is queued, the result is on MQTT <base>/tempoverride.
+ApiResponse::api_response_status_t processSetTempOverride(JsonObject params, JsonDocument &response)
+{
+  if (params["temp_override"].isNull())
+    return ApiResponse::status::CONTINUE;
+
+  const char *name = params["temp_override"] | "";
+  response["cmdkey"] = "temp_override";
+  response["cmdvalue"] = name;
+  response["code"] = 400;
+
+  // A release is always possible, an override can still be on after the setting is switched off
+  const bool release = params["temp_override_release"] | false;
+  if (systemConfig.itho_4f30 != 1 && !release)
+  {
+    response["failreason"] = "temperature sensor override is off in the system settings";
+    return ApiResponse::status::FAIL;
+  }
+  if (!isHru250300Device())
+  {
+    response["failreason"] = "only for HRU 250/300";
+    return ApiResponse::status::FAIL;
+  }
+
+  const bool all = strcmp(name, "all") == 0;
+  const uint8_t index = i2csvc::tempSensorIndex(name);
+  if (index == 0 && !all)
+  {
+    response["failreason"] = "unknown sensor, options: return, outside, supply, cec, blend, blend_heated, waste, waste_heated, all (release only)";
+    return ApiResponse::status::FAIL;
+  }
+
+  const bool hasValue = !params["temp_override_value"].isNull();
+  if (release == hasValue || (all && !release))
+  {
+    response["failreason"] = "give temp_override_value or \"temp_override_release\":true, all can only be released";
+    return ApiResponse::status::FAIL;
+  }
+
+  if (release)
+  {
+    sensorOverrideRelease(all ? 0xFF : 1 << (index - 1));
+  }
+  else
+  {
+    float temp = 0;
+    int16_t raw = 0;
+    if (!parseOutsideTemp(params["temp_override_value"], "temp_override_value", temp, response) ||
+        !i2csvc::tempOverrideRaw(temp, raw))
+    {
+      response["failreason"] = "temp_override_value must be a temperature between -20 and 70 C";
+      return ApiResponse::status::FAIL;
+    }
+    sensorOverrideSet(index, raw);
+  }
+  response.remove("code");
   return ApiResponse::status::SUCCESS;
 }

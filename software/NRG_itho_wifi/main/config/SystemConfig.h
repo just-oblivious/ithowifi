@@ -54,6 +54,8 @@ public:
   uint8_t itho_31d9;
   uint8_t itho_2401;
   uint8_t itho_4210;
+  uint8_t itho_4f30;       // HRU 250/300 temperature sensor override
+  uint16_t itho_4f30_hold; // seconds (0-3600), 0 = until released
   uint8_t itho_forcemedium;
   uint8_t itho_vremoteapi;
   uint8_t itho_rf_support;

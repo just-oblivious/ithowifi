@@ -322,6 +322,16 @@ void mqttCallback(const char *topic, const byte *payload, unsigned int length)
         mqttSendResponse("success", "manual_operation", nullptr);
         clean_cmd_topic = true;
       }
+      if (!root["temp_override"].isNull())
+      {
+        jsonCmd = true;
+        JsonDocument responseDoc;
+        if (processSetTempOverride(root.as<JsonObject>(), responseDoc) == ApiResponse::status::SUCCESS)
+          mqttSendResponse("success", "temp_override", "accepted, result on tempoverride");
+        else
+          mqttSendResponse("fail", "temp_override", responseDoc["failreason"] | "invalid temp_override");
+        clean_cmd_topic = true;
+      }
       if (!root["update_url"].isNull())
       {
         jsonCmd = true;

@@ -4,6 +4,7 @@
 #include "managers/wifi_fail_reason.h"
 #include "ithodevice/i2c_service.h"
 #include "ithodevice/WpuFaultSettings.h"
+#include "ithodevice/SensorOverride.h"
 #include "ithodevice/AutotempRooms.h"
 #include "ithodevice/RFKwhMeters.h"
 #include "config/KwhMeterConfig.h"
@@ -385,8 +386,11 @@ void handle_ws_message(JsonObject root)
       mbedtls_platform_zeroize(decrypted, sizeof(decrypted));
       sysObj.remove("secure_credentials");
     }
+    const uint8_t prev4f30 = systemConfig.itho_4f30;
     if (systemConfig.set(sysObj))
     {
+      if (systemConfig.itho_4f30 != prev4f30)
+        sensorOverrideSettingChanged();
       saveSystemConfigflag = true;
       remotes.setMaxRemotes(systemConfig.itho_numrfrem);
       virtualRemotes.setMaxRemotes(systemConfig.itho_numvrem);

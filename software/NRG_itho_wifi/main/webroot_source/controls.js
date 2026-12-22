@@ -1815,6 +1815,8 @@ document.addEventListener('DOMContentLoaded', function () {
           itho_31d9: checkedVal('option-itho_31d9'),
           itho_2401: checkedVal('option-itho_2401'),
           itho_4210: checkedVal('option-itho_4210'),
+          itho_4f30: checkedVal('option-itho_4f30'),
+          itho_4f30_hold: $val('itho_4f30_hold'),
           i2c_safe_guard: checkedVal('option-i2c_safe_guard'),
           i2c_sniffer: checkedVal('option-i2c_sniffer')
         }
@@ -6055,6 +6057,34 @@ Commands are sent as JSON to the MQTT command topic. The MQTT API supports mostl
             </td>
         </tr>
         <tr>
+            <td colspan="6"><b>Commands only for HRU 250/300 devices</b></td>
+        </tr>
+        <tr>
+            <td>temp_override</td>
+            <td>JSON</td>
+            <td>see comments</td>
+            <td>JSON</td>
+            <td style="text-align:center">●</td>
+            <td style="text-align:center">◌</td>
+        </tr>
+        <tr>
+            <td colspan="6">
+                Comments:<br>
+                <em>
+                    Warning!!
+                    The unit uses the value instead of its own temperature sensor. A wrong value can switch off the frost
+                    protection or disturb the bypass and flow control.<br>
+                    MQTT only. Switch on "Temperature sensor override (4F30)" in the system settings first.<br><br>
+                    set: {"temp_override":"blend","temp_override_value":5.0} (-20 to 70 °C)<br>
+                    release: {"temp_override":"blend","temp_override_release":true}<br><br>
+                    sensors: return, outside, supply, cec, blend, blend_heated, waste, waste_heated. "all" releases all of them.<br><br>
+                    The unit ends all overrides after the hold time of the system settings. The add-on does not repeat a
+                    value, so send it again before that. Every value restarts the hold time for all sensors.<br>
+                    The state read from the unit is published on &lt;base&gt;/tempoverride.
+                </em>
+            </td>
+        </tr>
+        <tr>
             <td colspan="6"><b>Commands only for devices with CC1101 module</b></td>
         </tr>
         <tr>
@@ -7069,6 +7099,21 @@ var html_systemsettings_start = `
       <label class="pure-radio" for="option-4210-1">WPU counters (4210)</label>
       <input id="option-4210-1" type="radio" name="option-itho_4210" value="1"> on
       <input id="option-4210-0" type="radio" name="option-itho_4210" value="0"> off
+    </div>
+    <p><b>HRU 250/300 only:</b> 4F30 lets the unit use temperatures that you send over MQTT instead of its own sensors, see the API page. Use it for
+      external sensors, for example in the duct work, or to replace a defective sensor. A wrong value can switch off the frost protection of
+      the unit.</p>
+    <div class="pure-control-group">
+      <label class="pure-radio" for="option-4f30-1">Temperature sensor override (4F30)</label>
+      <input id="option-4f30-1" type="radio" name="option-itho_4f30" value="1"> on
+      <input id="option-4f30-0" type="radio" name="option-itho_4f30" value="0"> off
+    </div>
+    <p>The unit ends all overrides after the hold time (0-3600 seconds), unless a new value is sent before that. With 0 an
+      override stays until you release it, switch this off or power cycle the unit, also when your home automation stops. A change applies
+      from the next value that is sent.</p>
+    <div class="pure-control-group">
+      <label for="itho_4f30_hold">Override hold time (s)</label>
+      <input id="itho_4f30_hold" type="number" min="0" max="3600" size="6">
     </div>
     <legend><br>I2C safe guard:</legend>
     <p>The I2C safe guard is a protection mechanism ONLY for CVE fans with built-in humidity sensor (models with light

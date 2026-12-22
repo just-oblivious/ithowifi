@@ -194,6 +194,21 @@
       <input id="option-4210-1" type="radio" name="option-itho_4210" value="1"> on
       <input id="option-4210-0" type="radio" name="option-itho_4210" value="0"> off
     </div>
+    <p><b>HRU 250/300 only:</b> 4F30 lets the unit use temperatures that you send over MQTT instead of its own sensors, see the API page. Use it for
+      external sensors, for example in the duct work, or to replace a defective sensor. A wrong value can switch off the frost protection of
+      the unit.</p>
+    <div class="pure-control-group">
+      <label class="pure-radio" for="option-4f30-1">Temperature sensor override (4F30)</label>
+      <input id="option-4f30-1" type="radio" name="option-itho_4f30" value="1"> on
+      <input id="option-4f30-0" type="radio" name="option-itho_4f30" value="0"> off
+    </div>
+    <p>The unit ends all overrides after the hold time (0-3600 seconds), unless a new value is sent before that. With 0 an
+      override stays until you release it, switch this off or power cycle the unit, also when your home automation stops. A change applies
+      from the next value that is sent.</p>
+    <div class="pure-control-group">
+      <label for="itho_4f30_hold">Override hold time (s)</label>
+      <input id="itho_4f30_hold" type="number" min="0" max="3600" size="6">
+    </div>
     <legend><br>I2C safe guard:</legend>
     <p>The I2C safe guard is a protection mechanism ONLY for CVE fans with built-in humidity sensor (models with light
       grey

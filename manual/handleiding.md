@@ -372,6 +372,7 @@ Als MQTT is geconfigureerd, gebruikt de add-on onderstaande topics. Het *base to
 - `itho/state`: hier publiceert de add-on een JSON met alle statuswaarden.
 - `itho/lwt`: de online/offline status van de add-on (Last Will & Testament).
 - `itho/wpufaults`: alleen bij een warmtepomp, de actieve en gemelde storingen met teksten (retained, gepubliceerd bij een wijziging).
+- `itho/tempoverride`: alleen bij een HRU 250/300, de overschreven temperatuursensoren zoals uitgelezen uit de unit (retained).
 - `itho/kwhmeter/<id>`: één retained topic per RF kWh-meter (id als `77_FC_4D`), gepubliceerd na elk antwoord op een uitvraag.
 - `itho/debug/rf`: zolang de RF-log aan staat (*RF Debug log level* 1, 2 of 3 op de **Syslog** pagina) publiceert de add-on hier elke regel van de RF-log (niet retained).
 - `itho/debug/i2c`: zolang de I2C sniffer aan staat (op de **Debug** pagina) publiceert de add-on hier elke regel van de sniffer (niet retained).
@@ -450,6 +451,18 @@ De **CVE-Silent** meldt aanvullend onder meer de hoogst gemeten CO2 (ppm) en RH 
 **Speciale hardware:** een adapterbordje en een PCI-e splitterkabel zijn nodig. De fysieke installatie hiervan staat in het hoofdstuk [Extra informatie voor de HRU ECO 250 en HRU ECO 300](#extra-informatie-voor-de-hru-eco-250-en-hru-eco-300). Bij sommige revisies van de HRU ECO 300 kan de unit te weinig stroom leveren; sluit in dat geval een USB-voeding aan op de add-on.
 
 **Wat de add-on uitleest (o.a.):** buiten- en gemengde-luchttemperatuur (°C), toevoer- en afvoerdebiet (m³/h), inlaat-, afvoer- en uitgeblazen-luchttemperatuur (°C), relatieve en absolute ventilatorsnelheid (%), de massflow in- en uitgaand (kg/h), bypassstand (%), gewenste inlaattemperatuur, uitgebreide vorstgegevens, motortoerental (rpm), de hoogst gemeten RH/CO2 en het stroomverbruik van de ventilator (mA).
+
+**Temperatuursensor overschrijven:** met *Temperature sensor override (4F30)* op de pagina **System settings** (standaard uit) gebruikt de unit temperaturen die je via MQTT stuurt in plaats van zijn eigen sensoren. Gebruik dit voor externe sensoren, bijvoorbeeld in het kanaalwerk, of om een defecte sensor te vervangen.
+
+- Instellen: `{"temp_override":"blend","temp_override_value":5.0}` op `itho/cmd`, van -20 tot 70 °C.
+- Vrijgeven: `{"temp_override":"blend","temp_override_release":true}`. `all` geeft alle sensoren vrij.
+- Sensoren: `return`, `outside`, `supply`, `cec`, `blend` (gemengde buitenlucht), `blend_heated`, `waste` en `waste_heated`. De heated-sensoren meten de luchtstroom, niet de luchttemperatuur.
+- De unit beëindigt alle overschrijvingen na de *Override hold time* (0 tot 3600 seconden, standaard 600). De add-on herhaalt een waarde niet, dus stuur hem voor die tijd opnieuw. Er is één tijd voor alle sensoren: elke waarde die je stuurt start die tijd ook voor de andere opnieuw.
+- Met hold time 0 blijft een overschrijving actief tot je hem vrijgeeft, ook als je domotica stopt. Geef hem vrij voordat je de add-on reset of verwijdert.
+- Als je de instelling uitzet, geeft de add-on alle sensoren vrij. Vrijgeven via MQTT werkt ook als de instelling uit staat.
+- Als je de unit van de stroom haalt, vervallen altijd alle overschrijvingen.
+
+> **Waarschuwing:** de unit gebruikt de waarde voor zijn regeling. Een verkeerde waarde kan de vorstbeveiliging uitschakelen of de bypass en de luchtstroom verstoren. Stuur geen verzonnen temperatuur als je externe sensor uitvalt: stuur dan niets en laat de overschrijving aflopen.
 
 De startpagina toont ook voor deze modellen het systeemoverzicht met de warmtewisselaar en de luchtstromen, zie *Systeemoverzicht* bij [HRU warmteterugwinning via I2C](#hru-warmteterugwinning-via-i2c-hru-eco-350-hru-eco-bal-hru-3).
 

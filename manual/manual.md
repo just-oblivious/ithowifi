@@ -372,6 +372,7 @@ If MQTT is configured, the add-on uses the topics below. The *base topic* is con
 - `itho/state`: the add-on publishes a JSON with all status values here.
 - `itho/lwt`: the online/offline status of the add-on (Last Will & Testament).
 - `itho/wpufaults`: heat pump only, the active and reported faults with texts (retained, published on change).
+- `itho/tempoverride`: HRU 250/300 only, the temperature sensor overrides as read from the unit (retained).
 - `itho/kwhmeter/<id>`: one retained topic per RF kWh meter (id as `77_FC_4D`), published after every poll reply.
 - `itho/debug/rf`: while the RF log is on (*RF Debug log level* 1, 2 or 3 on the **Syslog** page) the add-on publishes every RF log line here (not retained).
 - `itho/debug/i2c`: while the I2C sniffer is on (on the **Debug** page) the add-on publishes every sniffer line here (not retained).
@@ -450,6 +451,18 @@ The **CVE-Silent** additionally reports, among other things, the highest measure
 **Special hardware:** an adapter board and a PCI-e splitter cable are required. The physical installation is described in the [Additional information for the HRU ECO 250 and HRU ECO 300](#additional-information-for-the-hru-eco-250-and-hru-eco-300) chapter. On some revisions of the HRU ECO 300 the unit may supply too little power; in that case, connect a USB power supply to the add-on.
 
 **What the add-on reads out (among others):** outside and mixed-air temperature (°C), supply and exhaust airflow (m³/h), inlet, exhaust and blown-out air temperature (°C), relative and absolute fan speed (%), the inbound and outbound mass flow (kg/h), bypass position (%), desired inlet temperature, extensive frost data, motor speed (rpm), the highest measured RH/CO2 and the fan's current consumption (mA).
+
+**Temperature sensor override:** with *Temperature sensor override (4F30)* on the **System settings** page (off by default) the unit uses temperatures that you send over MQTT instead of its own sensors. Use it for external sensors, for example in the duct work, or to replace a defective sensor.
+
+- Set: `{"temp_override":"blend","temp_override_value":5.0}` on `itho/cmd`, from -20 to 70 °C.
+- Release: `{"temp_override":"blend","temp_override_release":true}`. `all` releases every sensor.
+- Sensors: `return`, `outside`, `supply`, `cec`, `blend` (mixed outside air), `blend_heated`, `waste` and `waste_heated`. The heated sensors measure airflow, not the air temperature.
+- The unit ends all overrides after the *Override hold time* (0 to 3600 seconds, 600 by default). The add-on does not repeat a value, so send it again before that. There is one hold time for all sensors: every value you send restarts it for the others too.
+- With hold time 0 an override stays until you release it, also when your home automation stops. Release it before you reset or remove the add-on.
+- When you switch the setting off, the add-on releases all sensors. A release over MQTT also works while the setting is off.
+- A power cycle of the unit always clears all overrides.
+
+> **Warning:** the unit uses the value for its control. A wrong value can switch off the frost protection or disturb the bypass and the airflow. Do not send a made-up temperature when your external sensor fails: send nothing and let the override end.
 
 The landing page shows the system overview with the heat exchanger and the air flows for these models too, see *System overview* under [HRU heat recovery via I2C](#hru-heat-recovery-via-i2c-hru-eco-350-hru-eco-bal-hru-3).
 

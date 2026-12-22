@@ -3,6 +3,7 @@
 // heat pump fault settings (4030 bank 0).
 
 #include <unity.h>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 
@@ -290,6 +291,76 @@ void test_decimal_64_bit()
   TEST_ASSERT_EQUAL_STRING("18446744073709551615", i2csvc::decimal(UINT64_MAX).c_str());
 }
 
+// Frames sent to and received from an HRU 300 ECO (fw 10)
+void test_manual_op_write_frames()
+{
+  uint8_t d[i2csvc::MANUAL_OP_LEN];
+  uint8_t f[i2csvc::MANUAL_OP_LEN + 7];
+  int16_t raw = 0;
+
+  TEST_ASSERT_TRUE(i2csvc::tempOverrideRaw(5.0f, raw));
+  i2csvc::manualOpWrite(d, 5, static_cast<uint16_t>(raw), true);
+  TEST_ASSERT_EQUAL_UINT32(26, i2csvc::buildFrame(f, sizeof(f), 0x82, i2csvc::CLASS_MANUAL_OP, i2csvc::TYPE_WRITE, d, sizeof(d)));
+  const uint8_t blend[]{0x82, 0x80, 0x4F, 0x30, 0x06, 0x13, 0x05, 0x00, 0x00, 0x00, 0x32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x2E};
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(blend, f, sizeof(blend));
+
+  // negative: 16 bit two's complement, upper bytes 0
+  TEST_ASSERT_TRUE(i2csvc::tempOverrideRaw(-3.0f, raw));
+  i2csvc::manualOpWrite(d, 5, static_cast<uint16_t>(raw), true);
+  const uint8_t negative[]{0x05, 0x00, 0x00, 0xFF, 0xE2};
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(negative, d, sizeof(negative));
+
+  // hold time 600 s
+  i2csvc::manualOpWrite(d, 0, 600, true);
+  i2csvc::buildFrame(f, sizeof(f), 0x82, i2csvc::CLASS_MANUAL_OP, i2csvc::TYPE_WRITE, d, sizeof(d));
+  TEST_ASSERT_EQUAL_HEX8(0x02, f[9]);
+  TEST_ASSERT_EQUAL_HEX8(0x58, f[10]);
+  TEST_ASSERT_EQUAL_HEX8(0x0B, f[25]);
+
+  // release
+  i2csvc::manualOpWrite(d, 5, 0, false);
+  i2csvc::buildFrame(f, sizeof(f), 0x82, i2csvc::CLASS_MANUAL_OP, i2csvc::TYPE_WRITE, d, sizeof(d));
+  TEST_ASSERT_EQUAL_HEX8(0x00, f[24]);
+  TEST_ASSERT_EQUAL_HEX8(0x61, f[25]);
+}
+
+void test_manual_op_decode()
+{
+  const uint8_t p[]{0x05, 0, 0, 0, 0x32, 0, 0, 0xFF, 0x38, 0, 0, 0x02, 0xBC, 0, 0, 0, 0x01, 0x91, 0x01};
+  i2csvc::ManualOpItem item;
+  TEST_ASSERT_TRUE(i2csvc::decodeManualOp(p, sizeof(p), item));
+  TEST_ASSERT_EQUAL_UINT8(5, item.index);
+  TEST_ASSERT_EQUAL_UINT32(50, item.value);
+  TEST_ASSERT_EQUAL_HEX8(i2csvc::DATATYPE_TEMP, item.datatype);
+  TEST_ASSERT_TRUE(item.enabled);
+  TEST_ASSERT_FALSE(i2csvc::decodeManualOp(p, sizeof(p) - 1, item));
+  TEST_ASSERT_FALSE(i2csvc::decodeManualOp(nullptr, sizeof(p), item));
+}
+
+void test_temp_override_range()
+{
+  int16_t raw = 0;
+  TEST_ASSERT_TRUE(i2csvc::tempOverrideRaw(-20.0f, raw));
+  TEST_ASSERT_EQUAL_INT16(-200, raw);
+  TEST_ASSERT_TRUE(i2csvc::tempOverrideRaw(70.0f, raw));
+  TEST_ASSERT_EQUAL_INT16(700, raw);
+  TEST_ASSERT_TRUE(i2csvc::tempOverrideRaw(-0.3f, raw));
+  TEST_ASSERT_EQUAL_INT16(-3, raw);
+  TEST_ASSERT_FALSE(i2csvc::tempOverrideRaw(-20.1f, raw));
+  TEST_ASSERT_FALSE(i2csvc::tempOverrideRaw(70.1f, raw));
+  TEST_ASSERT_FALSE(i2csvc::tempOverrideRaw(NAN, raw));
+}
+
+void test_temp_sensor_names()
+{
+  TEST_ASSERT_EQUAL_UINT8(8, i2csvc::TEMP_SENSOR_COUNT);
+  TEST_ASSERT_EQUAL_UINT8(1, i2csvc::tempSensorIndex("return"));
+  TEST_ASSERT_EQUAL_UINT8(5, i2csvc::tempSensorIndex("blend"));
+  TEST_ASSERT_EQUAL_UINT8(8, i2csvc::tempSensorIndex("waste_heated"));
+  TEST_ASSERT_EQUAL_UINT8(0, i2csvc::tempSensorIndex("all"));
+  TEST_ASSERT_EQUAL_UINT8(0, i2csvc::tempSensorIndex(nullptr));
+}
+
 int main(int argc, char **argv)
 {
   UNITY_BEGIN();
@@ -314,5 +385,9 @@ int main(int argc, char **argv)
   RUN_TEST(test_fault_settings_count_per_list_version);
   RUN_TEST(test_report_type_and_block_flag_names);
   RUN_TEST(test_decimal_64_bit);
+  RUN_TEST(test_manual_op_write_frames);
+  RUN_TEST(test_manual_op_decode);
+  RUN_TEST(test_temp_override_range);
+  RUN_TEST(test_temp_sensor_names);
   return UNITY_END();
 }

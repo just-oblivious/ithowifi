@@ -8,6 +8,7 @@
  */
 #include <unity.h>
 #include <ArduinoJson.h>
+#include <cctype>
 #include <cstring>
 
 // We cannot include the real SystemConfig.h because it pulls in Arduino.h
@@ -49,6 +50,8 @@ struct SystemConfigDefaults {
     uint8_t itho_numvrem;
     uint8_t itho_numrfrem;
     uint8_t itho_pwm2i2c;
+    uint8_t itho_4f30;
+    uint16_t itho_4f30_hold;
     uint8_t itho_rf_support;
     uint8_t fw_check;
     uint8_t nonQ_cmd_clearsQ;
@@ -86,6 +89,8 @@ struct SystemConfigDefaults {
         itho_numvrem = 1;
         itho_numrfrem = 10;
         itho_pwm2i2c = 1;
+        itho_4f30 = 0;
+        itho_4f30_hold = 600;
         itho_rf_support = 1;
         fw_check = 1;
         nonQ_cmd_clearsQ = 1;
@@ -124,6 +129,8 @@ struct SystemConfigDefaults {
         obj["itho_numvrem"] = itho_numvrem;
         obj["itho_numrfrem"] = itho_numrfrem;
         obj["itho_pwm2i2c"] = itho_pwm2i2c;
+        obj["itho_4f30"] = itho_4f30;
+        obj["itho_4f30_hold"] = itho_4f30_hold;
         obj["itho_rf_support"] = itho_rf_support;
         obj["fw_check"] = fw_check;
         obj["nonQ_cmd_clearsQ"] = nonQ_cmd_clearsQ;
@@ -143,6 +150,14 @@ struct SystemConfigDefaults {
         if (!obj["itho_low"].isNull()) { updated = true; itho_low = obj["itho_low"]; }
         if (!obj["itho_medium"].isNull()) { updated = true; itho_medium = obj["itho_medium"]; }
         if (!obj["itho_high"].isNull()) { updated = true; itho_high = obj["itho_high"]; }
+        if (!obj["itho_4f30"].isNull()) { updated = true; itho_4f30 = obj["itho_4f30"]; }
+        if (!obj["itho_4f30_hold"].isNull()) {
+            updated = true;
+            const float hold = obj["itho_4f30_hold"].as<float>();
+            const char *str = obj["itho_4f30_hold"].as<const char *>();
+            if (hold >= 0 && hold <= 3600 && (str == nullptr || isdigit(static_cast<unsigned char>(str[0]))))
+                itho_4f30_hold = static_cast<uint16_t>(hold);
+        }
         if (!obj["sys_password"].isNull()) {
             const char* new_pw = obj["sys_password"] | "";
             if (strcmp(new_pw, "********") != 0 && strlen(new_pw) > 0) {
@@ -349,6 +364,37 @@ void test_password_real_value_updates(void) {
 }
 
 // ---------------------------------------------------------------------------
+// Temperature sensor override (4F30)
+// ---------------------------------------------------------------------------
+
+static uint16_t holdAfter(const char *json) {
+    SystemConfigDefaults cfg;
+    JsonDocument doc;
+    deserializeJson(doc, json);
+    cfg.set(doc.as<JsonObject>());
+    return cfg.itho_4f30_hold;
+}
+
+void test_sensor_override_settings(void) {
+    SystemConfigDefaults cfg;
+    TEST_ASSERT_EQUAL_UINT8(0, cfg.itho_4f30);
+    TEST_ASSERT_EQUAL_UINT16(600, cfg.itho_4f30_hold);
+
+    TEST_ASSERT_EQUAL_UINT16(3600, holdAfter("{\"itho_4f30_hold\":\"3600\"}")); // the web page sends strings
+    TEST_ASSERT_EQUAL_UINT16(60, holdAfter("{\"itho_4f30_hold\":60}"));
+    TEST_ASSERT_EQUAL_UINT16(0, holdAfter("{\"itho_4f30_hold\":\"0\"}"));
+}
+
+// 0 is indefinite, so anything invalid has to keep the old value
+void test_sensor_override_hold_invalid_keeps_value(void) {
+    TEST_ASSERT_EQUAL_UINT16(600, holdAfter("{\"itho_4f30_hold\":\"\"}"));
+    TEST_ASSERT_EQUAL_UINT16(600, holdAfter("{\"itho_4f30_hold\":\"abc\"}"));
+    TEST_ASSERT_EQUAL_UINT16(600, holdAfter("{\"itho_4f30_hold\":3601}"));
+    TEST_ASSERT_EQUAL_UINT16(600, holdAfter("{\"itho_4f30_hold\":\"65536\"}"));
+    TEST_ASSERT_EQUAL_UINT16(600, holdAfter("{\"itho_4f30_hold\":-1}"));
+}
+
+// ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
 
@@ -383,6 +429,10 @@ int main(int argc, char **argv) {
     RUN_TEST(test_set_rf_co2_join);
     RUN_TEST(test_set_control_interface);
     RUN_TEST(test_get_includes_rf_co2_fields);
+
+    // Temperature sensor override
+    RUN_TEST(test_sensor_override_settings);
+    RUN_TEST(test_sensor_override_hold_invalid_keeps_value);
 
     return UNITY_END();
 }

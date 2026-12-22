@@ -5,6 +5,7 @@
 #include <new>
 #include "api/MqttAPI.h"
 #include "ithodevice/IthoDevice.h"
+#include "ithodevice/SensorOverride.h"
 #include "ithodevice/RFKwhMeters.h"
 #include "config/KwhMeterConfig.h"
 #include "generic_functions.h"
@@ -123,6 +124,17 @@ static void mqttPublishWpuFaults()
     MQTTPublishJson(doc, topic);
 }
 
+// HRU 250/300 temperature sensor overrides (retained) on <base>/tempoverride
+static void mqttPublishTempOverride()
+{
+  char topic[160]{};
+  snprintf(topic, sizeof(topic), "%s/tempoverride", systemConfig.mqtt_base_topic);
+
+  JsonDocument doc;
+  if (getSensorOverrideJSON(doc.to<JsonObject>()))
+    MQTTPublishJson(doc, topic);
+}
+
 void MQTTSendBuffered(const JsonDocument &doc, const char *topic)
 {
   MQTTPublishJson(doc, topic);
@@ -167,6 +179,11 @@ void execMQTTTasks()
     {
       updateMQTTwpuFaults = false;
       mqttPublishWpuFaults();
+    }
+    if (updateMQTTtempOverride)
+    {
+      updateMQTTtempOverride = false;
+      mqttPublishTempOverride();
     }
     // if (updateMQTTmodeStatus)
     // {
@@ -683,6 +700,8 @@ bool setupMQTTClient()
           sendHomeAssistantDiscovery = true; // possibly a new broker or base topic
         if (isWpuDevice())
           updateMQTTwpuFaults = true; // (re)publish the heat pump faults after every connect
+        if (systemConfig.itho_4f30 == 1)
+          updateMQTTtempOverride = true;
 
         return true;
       }

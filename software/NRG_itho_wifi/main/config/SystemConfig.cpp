@@ -71,6 +71,8 @@ SystemConfig::SystemConfig()
   itho_31d9 = 0;
   itho_2401 = 1;
   itho_4210 = 0;
+  itho_4f30 = 0;
+  itho_4f30_hold = 600;
   itho_forcemedium = 0;
   itho_vremoteapi = 0;
   itho_rf_support = 1;
@@ -471,6 +473,20 @@ bool SystemConfig::set(JsonObject obj)
     updated = true;
     itho_4210 = obj["itho_4210"];
   }
+  if (!obj["itho_4f30"].isNull())
+  {
+    updated = true;
+    itho_4f30 = obj["itho_4f30"];
+  }
+  if (!obj["itho_4f30_hold"].isNull())
+  {
+    updated = true;
+    // 0 is indefinite, so an empty or invalid field must not become 0
+    const float hold = obj["itho_4f30_hold"].as<float>();
+    const char *str = obj["itho_4f30_hold"].as<const char *>();
+    if (hold >= 0 && hold <= 3600 && (str == nullptr || isdigit(static_cast<unsigned char>(str[0]))))
+      itho_4f30_hold = static_cast<uint16_t>(hold);
+  }
   if (!obj["itho_forcemedium"].isNull())
   {
     updated = true;
@@ -572,6 +588,8 @@ void SystemConfig::get(JsonObject obj) const
     obj["itho_31d9"] = itho_31d9;
     obj["itho_2401"] = itho_2401;
     obj["itho_4210"] = itho_4210;
+    obj["itho_4f30"] = itho_4f30;
+    obj["itho_4f30_hold"] = itho_4f30_hold;
     obj["itho_forcemedium"] = itho_forcemedium;
     obj["itho_vremoteapi"] = itho_vremoteapi;
     obj["nonQ_cmd_clearsQ"] = nonQ_cmd_clearsQ;
