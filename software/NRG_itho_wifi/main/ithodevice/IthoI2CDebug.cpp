@@ -1,5 +1,7 @@
 #include "IthoDevice.h"
 #include "i2c_service.h"
+#include "ZoneTunnel.h"
+#include "managers/HardwareManager.h"
 
 #include "globals.h"
 #include "sys_log.h"
@@ -48,6 +50,39 @@ void i2cServiceRaw(uint8_t dest, uint16_t msgClass, uint8_t type, const std::vec
     i2cDebugResult("Send", "invalid frame");
   else
     i2cDebugResult("Send", "sent " + sent + " | " + (n ? describeReply(rx, n) : "no reply"));
+}
+
+// Custom Modbus frame (node, function, data; the CRC is added) to the RF bridge or the fan of an HRU 250/300 Duo Zone.
+// The bridge's answer goes to the fan, so it comes from the sniffer. The fan does not answer.
+void i2cTunnelRaw(uint8_t dest, const std::vector<uint8_t> &modbus)
+{
+  const char *refusal = duozone::customRefusal(modbus.data(), modbus.size());
+  if (!refusal && dest == duozone::ADDR_FAN && modbus[1] != duozone::FN_REPORT)
+    refusal = "the fan only takes function 66";
+  if (!refusal && dest == duozone::ADDR_BRIDGE && modbus[1] == duozone::FN_REPORT)
+    refusal = "function 66 is for the fan";
+  if (!refusal && dest == duozone::ADDR_BRIDGE && !hardwareManager.isSnifferCapable())
+    refusal = "needs an add-on with I2C sniffer hardware";
+  if (refusal)
+  {
+    i2cDebugResult("Zone bridge", std::string("refused: ") + refusal);
+    return;
+  }
+
+  uint8_t frame[duozone::MAX_FRAME];
+  const size_t n = duozone::buildTunnel(frame, dest, modbus.data(), modbus.size());
+  const std::string text = "frame " + i2cBufToString(frame, n) + " | ";
+  if (dest == duozone::ADDR_FAN)
+  {
+    i2cDebugResult("Zone bridge", text + (tunnelSendToFan(modbus.data(), modbus.size()) ? "sent, the fan does not answer" : "send failed"));
+    return;
+  }
+  TunnelAnswer answer;
+  const TunnelResult result = tunnelRequest(modbus.data(), modbus.size(), true, answer);
+  if (answer.len)
+    i2cDebugResult("Zone bridge", text + duozone::answerText(answer.parsed(), modbus.data()) + " | answer " + i2cBufToString(answer.frame, answer.len));
+  else
+    i2cDebugResult("Zone bridge", text + tunnelResultText(result));
 }
 
 // Message to the Itho unit, decoded where the format is known

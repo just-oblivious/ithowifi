@@ -10,6 +10,8 @@
 #include "ithodevice/WpuFaultSettings.h"
 #include "ithodevice/AutotempRooms.h"
 #include "ithodevice/DemandFlowZones.h"
+#include "ithodevice/ZoneControl.h"
+#include "ithodevice/zone_frames.h"
 #include "config/AutotempConfig.h"
 #include "tasks/task_configandlog.h"
 #include "simulation/SimulatedDevice.h"
@@ -1192,6 +1194,48 @@ static void handlePutDemandFlowZones(AsyncWebServerRequest *request, JsonVariant
   notifyClients(doc.as<JsonObject>());
 }
 
+// GET /api/v2/duozone
+// Mode, demand and CO2 per zone of an HRU 250/300 Duo Zone, as last read from the RF bridge (no I2C traffic).
+static void handleGetDuoZone(AsyncWebServerRequest *request)
+{
+  if (!checkRestAuth(request))
+    return;
+  if (const char *reason = zoneControlUnavailable())
+  {
+    sendFail(request, reason);
+    return;
+  }
+  JsonDocument data;
+  for (uint8_t zone = 0; zone < duozone::ZONE_COUNT; zone++)
+  {
+    JsonDocument state;
+    if (getZoneJSON(zone, state.to<JsonObject>()))
+      data[duozone::zoneNames[zone]] = state;
+    else
+      data[duozone::zoneNames[zone]] = nullptr;
+  }
+  sendSuccess(request, data);
+}
+
+// POST /api/v2/duozone
+// Body: {"zone":"living","zonemode":"auto","zonedemand":45}, mode or demand or both. The demand is in whole percent.
+static void handlePostDuoZone(AsyncWebServerRequest *request, JsonVariant &json)
+{
+  if (!checkRestAuth(request))
+    return;
+  JsonDocument responseDoc;
+  const auto status = processZoneCommand(json.as<JsonObject>(), responseDoc);
+  if (status == ApiResponse::status::SUCCESS)
+  {
+    JsonDocument data;
+    data["result"] = "accepted";
+    data["zone"] = responseDoc["cmdvalue"];
+    sendSuccess(request, data);
+  }
+  else
+    sendFail(request, responseDoc["failreason"] | "missing required field: zonemode or zonedemand", responseDoc["code"] | 400);
+}
+
 // POST /api/v2/autotemp/rooms/refresh (no body)
 // Reads the room configuration from the Autotemp again, in the background (about a second).
 // 202 + {"state":"reading"} when started, 409 when a read is already running.
@@ -1444,6 +1488,7 @@ void registerRestAPIv2Routes(AsyncWebServer &server)
   server.on("/api/v2/autotemp/rooms", HTTP_OPTIONS, handleOptions);
   server.on("/api/v2/autotemp/rooms/refresh", HTTP_OPTIONS, handleOptions);
   server.on("/api/v2/demandflow/zones", HTTP_OPTIONS, handleOptions);
+  server.on("/api/v2/duozone", HTTP_OPTIONS, handleOptions);
 #ifdef SIM_DEVICE
   server.on("/api/v2/simulation", HTTP_OPTIONS, handleOptions);
 #endif
@@ -1463,6 +1508,7 @@ void registerRestAPIv2Routes(AsyncWebServer &server)
   server.on("/api/v2/autotemp/rooms", HTTP_GET, handleGetAutotempRooms);
   server.on("/api/v2/autotemp/rooms/refresh", HTTP_POST, handlePostAutotempRoomsRefresh);
   server.on("/api/v2/demandflow/zones", HTTP_GET, handleGetDemandFlowZones);
+  server.on("/api/v2/duozone", HTTP_GET, handleGetDuoZone);
   server.on("/api/v2/rfstatus", HTTP_GET, handleGetRFStatus);
   server.on("/api/v2/kwhmeters", HTTP_GET, handleGetKwhMeters);
   server.on("/api/v2/co2control", HTTP_GET, handleGetCo2Control);
@@ -1737,6 +1783,25 @@ void registerRestAPIv2Routes(AsyncWebServer &server)
           }
           JsonVariant v = json.as<JsonVariant>();
           handlePostOutsideTemp(request, v);
+        }
+      });
+
+  server.on(
+      "/api/v2/duozone", HTTP_POST,
+      [](AsyncWebServerRequest *request) {},
+      nullptr,
+      [](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total)
+      {
+        if (index + len == total)
+        {
+          JsonDocument json;
+          if (deserializeJson(json, data, len))
+          {
+            sendFail(request, "invalid JSON body");
+            return;
+          }
+          JsonVariant v = json.as<JsonVariant>();
+          handlePostDuoZone(request, v);
         }
       });
 

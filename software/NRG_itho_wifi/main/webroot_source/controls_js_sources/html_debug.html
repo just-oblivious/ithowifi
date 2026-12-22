@@ -153,6 +153,15 @@
                 </select>
                 data: <input id="i2craw_data" type="text" size="30" placeholder="e.g. 01 00 00 03"><br>
                 <span style="color:red">Destination 82 is the Itho unit. A write (type 05/06) can change the unit, only send writes you know.</span><br><br>
+                <button id="i2ctunnel_send" type="button" class="pure-button pure-button-primary">Send</button>
+                Modbus frame (hex) through the 4F3A tunnel, HRU 250/300 Duo Zone, destination: <select id="i2ctunnel_dest">
+                    <option value="128">80 RF bridge</option>
+                    <option value="130">82 fan</option>
+                </select>
+                node, function, data: <input id="i2ctunnel_data" type="text" size="40" value="03 03 A0 28 00 07"><br>
+                The CRC is added. Example: function 03 reads 7 registers from A028 (demand, last one is the mode) of node 03 (living, 04 is sleeping).
+                The answer of the bridge comes from the I2C sniffer and can get lost, so try again after "no answer seen". The fan does not answer.<br>
+                <span style="color:red">Function 06, 10 or 66 changes the unit, only send writes you know. Known values that halt the fan are refused.</span><br><br>
                 <span>Result:&nbsp;</span><span id="i2c_result"></span><br><br>
 
                 <button id="button2410" type="button" class="pure-button pure-button-primary">Query 2410</button>setting index: <input

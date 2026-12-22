@@ -8,11 +8,15 @@ typedef enum
     ACK = 0x100,
     START = 0x200,
     STOP = 0x400,
-    RECEIVED = 0x800 // with START: a reply the add-on received during a pause, not sniffed off the bus
+    RECEIVED = 0x800, // with START: a reply the add-on received during a pause, not sniffed off the bus
+    BUSTIME = 0x1000  // with STOP: its bus time (esp_timer, low 32 bits of us) is next in stop_time_queue
 } i2c_state_t;
 
 typedef uint16_t gpdata_t;
 static QueueHandle_t gpio_evt_queue = nullptr;
+// When each sniffed frame ended on the bus, for the frame watch: the task may process frames late. The time goes in
+// before its STOP event, so if the event is lost the queues drift towards older times, never newer ones.
+static QueueHandle_t stop_time_queue = nullptr;
 
 #define SCL(pin) (1 << pin)
 #define SDA(pin) (1 << pin)
@@ -41,10 +45,11 @@ static inline IRAM_ATTR void enable_sda_intr(bool en)
 
 static volatile bool sda_intr_enabled = false;
 static volatile bool sda_intr_paused = false;
+static volatile I2cFrameWatch frame_watch = nullptr; // set: sniff even with the sniffer off, hand it every frame
 
 static inline IRAM_ATTR void update_sda_intr()
 {
-    enable_sda_intr(sda_intr_enabled && !sda_intr_paused);
+    enable_sda_intr((sda_intr_enabled || frame_watch != nullptr) && !sda_intr_paused);
 }
 
 static inline IRAM_ATTR uint32_t read_sda_scl_pins()
@@ -73,6 +78,9 @@ static void IRAM_ATTR gpio_sda_handler(void *arg)
             if (last == SCL(i2cManager.sniffer_scl_pin) && st == (SCL(i2cManager.sniffer_scl_pin) | SDA(i2cManager.sniffer_sda_pin)))
             {
                 state = STOP | ((tm - tm1) << 16);
+                const uint32_t bus_us = tm;
+                if (stop_time_queue && xQueueSendFromISR(stop_time_queue, &bus_us, NULL) == pdTRUE)
+                    state |= BUSTIME;
                 xQueueSendFromISR(gpio_evt_queue, &state, NULL);
                 break;
             }
@@ -105,6 +113,7 @@ static void sniffer_task(void *arg)
     // Initialize last with actual pin values
     last = SCL(i2cManager.sniffer_scl_pin) | SDA(i2cManager.sniffer_sda_pin);
 
+    stop_time_queue = xQueueCreate(260, sizeof(uint32_t));
     gpio_evt_queue = xQueueCreate(256, sizeof(uint32_t));
     gpio_config_t config = {BIT64(i2cManager.sniffer_scl_pin) | BIT64(i2cManager.sniffer_sda_pin), GPIO_MODE_INPUT, GPIO_PULLUP_DISABLE, GPIO_PULLDOWN_DISABLE,
                             GPIO_INTR_DISABLE};
@@ -115,6 +124,9 @@ static void sniffer_task(void *arg)
     update_sda_intr();
 
     std::string buffer;
+    static uint8_t frame[72]; // the longest frame between the HRU 300 and its display is 67 bytes
+    size_t frame_len = 0;
+    bool frame_received = false;
 
     for (;;)
     {
@@ -137,9 +149,18 @@ static void sniffer_task(void *arg)
             {
                 i2cSnifferProcessBuf(buffer);
                 buffer += (x & RECEIVED) ? "rx[" : "[";
+                frame_len = 0;
+                frame_received = (x & RECEIVED) != 0;
             }
             if (x & STOP)
             {
+                uint32_t bus_us = 0; // 0: unknown
+                if ((x & BUSTIME) && xQueueReceive(stop_time_queue, &bus_us, 0) != pdTRUE)
+                    bus_us = 0;
+                const I2cFrameWatch watch = frame_watch;
+                if (watch && !frame_received && frame_len)
+                    watch(frame, frame_len, bus_us);
+                frame_len = 0;
 #if I2C_SNIFFER_PRINT_TIMING
                 char buf[40]{};
                 snprintf(buf, sizeof(buf), "]/%d\n", (x >> 16));
@@ -156,6 +177,8 @@ static void sniffer_task(void *arg)
             }
             else
             {
+                if (frame_len < sizeof(frame))
+                    frame[frame_len++] = static_cast<uint8_t>(x & 0xFF);
                 char buf[50]{};
 #if I2C_SNIFFER_PRINT_TIMING
                 snprintf(buf, sizeof(buf), "%02X/%d%c", (x & 0xFF), (x >> 16), (x & ACK ? ',' : '-'));
@@ -235,9 +258,9 @@ void i2cSnifferEnable()
 void i2cSnifferDisable()
 {
     sda_intr_enabled = false;
-    enable_sda_intr(false);
+    update_sda_intr(); // stays on while a frame watch runs
     vTaskDelay(1);
-    enable_sda_intr(false);
+    update_sda_intr();
 }
 
 void i2cSnifferUnload()
@@ -247,6 +270,16 @@ void i2cSnifferUnload()
     sg->i2c_safe_guard_enabled = false;
     sg->sniffer_enabled = false;
     i2cSnifferDisable();
+}
+
+void i2cSnifferSetFrameWatch(I2cFrameWatch watch)
+{
+    if (!hardwareManager.i2c_sniffer_capable || gpio_evt_queue == nullptr || frame_watch == watch)
+        return;
+    if (watch && !frame_watch && !sda_intr_enabled)
+        last = read_sda_scl_pins(); // the interrupt was off: start from the pins as they are
+    frame_watch = watch;
+    update_sda_intr();
 }
 
 void i2cSnifferPause()

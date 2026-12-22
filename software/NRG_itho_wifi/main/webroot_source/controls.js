@@ -1815,6 +1815,7 @@ document.addEventListener('DOMContentLoaded', function () {
           itho_31d9: checkedVal('option-itho_31d9'),
           itho_2401: checkedVal('option-itho_2401'),
           itho_4210: checkedVal('option-itho_4210'),
+          itho_zonecontrol: checkedVal('option-itho_zonecontrol'),
           i2c_safe_guard: checkedVal('option-i2c_safe_guard'),
           i2c_sniffer: checkedVal('option-i2c_sniffer')
         }
@@ -2139,6 +2140,14 @@ document.addEventListener('DOMContentLoaded', function () {
             data: $id('i2craw_data').value
           }
         }));
+      }
+    }
+    else if (btnId === 'i2ctunnel_send') {
+      const data = $id('i2ctunnel_data').value;
+      const fn = parseInt(data.replace(/[ ,:]/g, '').slice(2, 4), 16);
+      if (fn === 3 || fn === 4 || confirm('Send a write to the unit? This can change its behaviour.')) {
+        $id('i2c_result').textContent = 'Processing...';
+        websock_send(JSON.stringify({ i2ctunnel: { dest: Number($id('i2ctunnel_dest').value), data: data } }));
       }
     }
     else if (btnId.startsWith('ithobutton-')) {
@@ -5494,6 +5503,15 @@ var html_debug = `
                 </select>
                 data: <input id="i2craw_data" type="text" size="30" placeholder="e.g. 01 00 00 03"><br>
                 <span style="color:red">Destination 82 is the Itho unit. A write (type 05/06) can change the unit, only send writes you know.</span><br><br>
+                <button id="i2ctunnel_send" type="button" class="pure-button pure-button-primary">Send</button>
+                Modbus frame (hex) through the 4F3A tunnel, HRU 250/300 Duo Zone, destination: <select id="i2ctunnel_dest">
+                    <option value="128">80 RF bridge</option>
+                    <option value="130">82 fan</option>
+                </select>
+                node, function, data: <input id="i2ctunnel_data" type="text" size="40" value="03 03 A0 28 00 07"><br>
+                The CRC is added. Example: function 03 reads 7 registers from A028 (demand, last one is the mode) of node 03 (living, 04 is sleeping).
+                The answer of the bridge comes from the I2C sniffer and can get lost, so try again after "no answer seen". The fan does not answer.<br>
+                <span style="color:red">Function 06, 10 or 66 changes the unit, only send writes you know. Known values that halt the fan are refused.</span><br><br>
                 <span>Result:&nbsp;</span><span id="i2c_result"></span><br><br>
 
                 <button id="button2410" type="button" class="pure-button pure-button-primary">Query 2410</button>setting index: <input
@@ -6051,6 +6069,35 @@ Commands are sent as JSON to the MQTT command topic. The MQTT API supports mostl
                     index = 33 : Cooling mode released (0/1) <br>
                     index = 36 : Release tap water (boiler). 0=Eco. 2=Comfort. 3=Blocked. <br>
                     index = 37 : Reset all faults. <br>
+                </em>
+            </td>
+        </tr>
+        <tr>
+            <td colspan="6"><b>Commands only for HRU 250/300 Duo Zone devices</b></td>
+        </tr>
+        <tr>
+            <td>zone, zonemode, zonedemand</td>
+            <td>JSON</td>
+            <td>see comments</td>
+            <td>JSON</td>
+            <td style="text-align:center">●</td>
+            <td style="text-align:center">◌</td>
+        </tr>
+        <tr>
+            <td colspan="6">
+                Comments:<br>
+                <em>
+                    Switch on "Zone control (4F3A)" in the system settings first. Works over I2C, without RF.<br><br>
+                    {"zone":"living","zonemode":"high"}<br>
+                    {"zone":"sleeping","zonemode":"auto","zonedemand":45}<br><br>
+                    zone: living, sleeping<br>
+                    zonemode: low, medium, high, auto, autonight. Autonight always applies to both zones.<br>
+                    zonedemand: whole percent, 0 to 100. Not in half percents like rfdemand. The unit only uses it in auto and autonight. It
+                    forgets the demand when it restarts, so repeat it regularly.<br><br>
+                    A zone stays as it is until the next command or a button on a wall remote. There are no timers.<br>
+                    The state is published on &lt;base&gt;/zone/living and &lt;base&gt;/zone/sleeping: mode, demand, co2, source (addon or
+                    remote), bridge_ok (the wall remotes have the last mode too) and age (seconds since the last read).<br><br>
+                    REST API v2: GET /api/v2/duozone, and POST /api/v2/duozone with the same body.
                 </em>
             </td>
         </tr>
@@ -7069,6 +7116,15 @@ var html_systemsettings_start = `
       <label class="pure-radio" for="option-4210-1">WPU counters (4210)</label>
       <input id="option-4210-1" type="radio" name="option-itho_4210" value="1"> on
       <input id="option-4210-0" type="radio" name="option-itho_4210" value="0"> off
+    </div>
+    <p><b>HRU 250/300 Duo Zone only:</b> controls the mode and demand of the living and sleeping zone over I2C, without RF, see the API
+      page. Publishes them with the CO2 of each zone on &lt;base&gt;/zone/living and &lt;base&gt;/zone/sleeping, also after a change by a
+      wall remote. Needs an add-on with I2C sniffer hardware. The sniffer runs all the time while this is on.<br>Do not send RF demands or
+      RF remote commands to the same zones, they overwrite each other.</p>
+    <div class="pure-control-group">
+      <label class="pure-radio" for="option-zonecontrol-1">Zone control (4F3A)</label>
+      <input id="option-zonecontrol-1" type="radio" name="option-itho_zonecontrol" value="1"> on
+      <input id="option-zonecontrol-0" type="radio" name="option-itho_zonecontrol" value="0"> off
     </div>
     <legend><br>I2C safe guard:</legend>
     <p>The I2C safe guard is a protection mechanism ONLY for CVE fans with built-in humidity sensor (models with light

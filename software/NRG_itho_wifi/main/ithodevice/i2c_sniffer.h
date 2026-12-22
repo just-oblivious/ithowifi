@@ -46,6 +46,11 @@ void i2cSnifferInit(bool enabled);
 void i2cSnifferEnable();
 void i2cSnifferDisable();
 void i2cSnifferUnload();
+// Called from the sniffer task with every complete frame seen on the bus (address byte first), not with the
+// add-on's own received replies. bus_us is when the frame ended on the bus (low 32 bits of esp_timer_get_time()),
+// 0 if unknown; the task can run behind the bus. While a watch is set the sniffer runs even when it is switched off.
+using I2cFrameWatch = void (*)(const uint8_t *frame, size_t len, uint32_t bus_us);
+void i2cSnifferSetFrameWatch(I2cFrameWatch watch); // nullptr ends the watch
 void i2cSnifferPause();
 void i2cSnifferResume();
 void i2cSnifferLogReceived(const uint8_t *buf, size_t len);

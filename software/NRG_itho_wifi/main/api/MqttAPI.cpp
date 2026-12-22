@@ -322,6 +322,16 @@ void mqttCallback(const char *topic, const byte *payload, unsigned int length)
         mqttSendResponse("success", "manual_operation", nullptr);
         clean_cmd_topic = true;
       }
+      if (!root["zonemode"].isNull() || !root["zonedemand"].isNull())
+      {
+        jsonCmd = true;
+        JsonDocument responseDoc;
+        if (processZoneCommand(root.as<JsonObject>(), responseDoc) == ApiResponse::status::SUCCESS)
+          mqttSendResponse("success", "zone", "accepted, result on zone/<name>");
+        else
+          mqttSendResponse("fail", "zone", responseDoc["failreason"] | "invalid zone command");
+        clean_cmd_topic = true;
+      }
       if (!root["update_url"].isNull())
       {
         jsonCmd = true;

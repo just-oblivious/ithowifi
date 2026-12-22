@@ -5,6 +5,8 @@
 #include <new>
 #include "api/MqttAPI.h"
 #include "ithodevice/IthoDevice.h"
+#include "ithodevice/ZoneControl.h"
+#include "ithodevice/zone_frames.h"
 #include "ithodevice/RFKwhMeters.h"
 #include "config/KwhMeterConfig.h"
 #include "generic_functions.h"
@@ -123,6 +125,20 @@ static void mqttPublishWpuFaults()
     MQTTPublishJson(doc, topic);
 }
 
+// HRU 250/300 Duo Zone mode, demand and CO2 (retained) on <base>/zone/living and <base>/zone/sleeping
+static void mqttPublishZones()
+{
+  for (uint8_t zone = 0; zone < duozone::ZONE_COUNT; zone++)
+  {
+    char topic[160]{};
+    snprintf(topic, sizeof(topic), "%s/zone/%s", systemConfig.mqtt_base_topic, duozone::zoneNames[zone]);
+
+    JsonDocument doc;
+    if (getZoneJSON(zone, doc.to<JsonObject>()))
+      MQTTPublishJson(doc, topic);
+  }
+}
+
 void MQTTSendBuffered(const JsonDocument &doc, const char *topic)
 {
   MQTTPublishJson(doc, topic);
@@ -167,6 +183,11 @@ void execMQTTTasks()
     {
       updateMQTTwpuFaults = false;
       mqttPublishWpuFaults();
+    }
+    if (updateMQTTzones)
+    {
+      updateMQTTzones = false;
+      mqttPublishZones();
     }
     // if (updateMQTTmodeStatus)
     // {
@@ -683,6 +704,7 @@ bool setupMQTTClient()
           sendHomeAssistantDiscovery = true; // possibly a new broker or base topic
         if (isWpuDevice())
           updateMQTTwpuFaults = true; // (re)publish the heat pump faults after every connect
+        updateMQTTzones = true;
 
         return true;
       }

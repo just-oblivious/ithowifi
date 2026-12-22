@@ -1,6 +1,8 @@
 #include "api/WebAPIv2.h"
 #include <cmath>
 #include "tasks/task_web.h"
+#include "ithodevice/ZoneControl.h"
+#include "ithodevice/zone_frames.h"
 
 // Process functions for the REST API v2 endpoints.
 // Called by the REST route handlers in WebAPIv2Rest.cpp.
@@ -1101,5 +1103,50 @@ ApiResponse::api_response_status_t processSetOutsideTemperature(JsonObject param
   }
 
   setSettingCE30(temporary, static_cast<uint16_t>(static_cast<int16_t>(lroundf(temp * 100))), valid_until, updateweb);
+  return ApiResponse::status::SUCCESS;
+}
+
+// Sets the mode ("zonemode"), the demand ("zonedemand") or both of a zone ("zone") of an HRU 250/300 Duo Zone.
+// Success means the command is queued, the result is on MQTT <base>/zone/<name> and in GET /api/v2/duozone.
+ApiResponse::api_response_status_t processZoneCommand(JsonObject params, JsonDocument &response)
+{
+  const bool hasMode = !params["zonemode"].isNull();
+  const bool hasDemand = !params["zonedemand"].isNull();
+  if (!hasMode && !hasDemand)
+    return ApiResponse::status::CONTINUE;
+
+  const char *name = params["zone"] | "";
+  response["cmdkey"] = "zone";
+  response["cmdvalue"] = name;
+  response["code"] = 400;
+
+  if (const char *reason = zoneControlUnavailable())
+  {
+    response["failreason"] = reason;
+    return ApiResponse::status::FAIL;
+  }
+  const int zone = duozone::zoneByName(name);
+  if (zone < 0)
+  {
+    response["failreason"] = "unknown zone, options: living, sleeping";
+    return ApiResponse::status::FAIL;
+  }
+
+  uint8_t mode = 0;
+  if (hasMode && !duozone::modeByName(params["zonemode"] | "", mode))
+  {
+    response["failreason"] = "unknown zonemode, options: low, medium, high, auto, autonight";
+    return ApiResponse::status::FAIL;
+  }
+  // Whole percent, but 45.0 is fine: Home Assistant sends numbers that way
+  const float demand = params["zonedemand"].is<float>() ? params["zonedemand"].as<float>() : -1.0f;
+  if (hasDemand && !(demand >= 0 && demand <= 100 && demand == floorf(demand)))
+  {
+    response["failreason"] = "zonedemand must be a whole number from 0 to 100 (percent)";
+    return ApiResponse::status::FAIL;
+  }
+
+  zoneControlSet(zone, hasMode ? mode : -1, hasDemand ? static_cast<int>(demand) : -1);
+  response.remove("code");
   return ApiResponse::status::SUCCESS;
 }

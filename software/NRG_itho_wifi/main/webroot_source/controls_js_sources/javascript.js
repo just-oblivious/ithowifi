@@ -1814,6 +1814,7 @@ document.addEventListener('DOMContentLoaded', function () {
           itho_31d9: checkedVal('option-itho_31d9'),
           itho_2401: checkedVal('option-itho_2401'),
           itho_4210: checkedVal('option-itho_4210'),
+          itho_zonecontrol: checkedVal('option-itho_zonecontrol'),
           i2c_safe_guard: checkedVal('option-i2c_safe_guard'),
           i2c_sniffer: checkedVal('option-i2c_sniffer')
         }
@@ -2138,6 +2139,14 @@ document.addEventListener('DOMContentLoaded', function () {
             data: $id('i2craw_data').value
           }
         }));
+      }
+    }
+    else if (btnId === 'i2ctunnel_send') {
+      const data = $id('i2ctunnel_data').value;
+      const fn = parseInt(data.replace(/[ ,:]/g, '').slice(2, 4), 16);
+      if (fn === 3 || fn === 4 || confirm('Send a write to the unit? This can change its behaviour.')) {
+        $id('i2c_result').textContent = 'Processing...';
+        websock_send(JSON.stringify({ i2ctunnel: { dest: Number($id('i2ctunnel_dest').value), data: data } }));
       }
     }
     else if (btnId.startsWith('ithobutton-')) {

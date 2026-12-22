@@ -3,6 +3,7 @@
 #include "managers/WiFiConnectionManager.h"
 #include "managers/wifi_fail_reason.h"
 #include "ithodevice/i2c_service.h"
+#include "ithodevice/zone_frames.h"
 #include "ithodevice/WpuFaultSettings.h"
 #include "ithodevice/AutotempRooms.h"
 #include "ithodevice/RFKwhMeters.h"
@@ -573,6 +574,25 @@ void handle_ws_message(JsonObject root)
       const std::vector<uint8_t> data(buf, buf + n);
       i2cQueueAddCmd([dest, msgClass, type, data]()
                      { i2cServiceRaw(dest, msgClass, type, data); });
+    }
+  }
+
+  // {"i2ctunnel":{"dest":128,"data":"03 03 A0 28 00 01"}}: Modbus frame without CRC through the 4F3A tunnel
+  if (root["i2ctunnel"].is<JsonObject>())
+  {
+    JsonObject tunnel = root["i2ctunnel"];
+    const uint16_t dest = tunnel["dest"] | 0;
+    uint8_t buf[duozone::MAX_MODBUS];
+    size_t n = 0;
+    if ((dest != duozone::ADDR_BRIDGE && dest != duozone::ADDR_FAN) || !i2csvc::parseHex(tunnel["data"] | "", buf, sizeof(buf), n))
+    {
+      i2cDebugResult("Zone bridge", "invalid input");
+    }
+    else
+    {
+      const std::vector<uint8_t> modbus(buf, buf + n);
+      i2cQueueAddCmd([dest, modbus]()
+                     { i2cTunnelRaw(dest, modbus); });
     }
   }
 

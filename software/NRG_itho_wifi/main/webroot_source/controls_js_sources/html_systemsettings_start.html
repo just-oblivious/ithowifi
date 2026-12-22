@@ -194,6 +194,15 @@
       <input id="option-4210-1" type="radio" name="option-itho_4210" value="1"> on
       <input id="option-4210-0" type="radio" name="option-itho_4210" value="0"> off
     </div>
+    <p><b>HRU 250/300 Duo Zone only:</b> controls the mode and demand of the living and sleeping zone over I2C, without RF, see the API
+      page. Publishes them with the CO2 of each zone on &lt;base&gt;/zone/living and &lt;base&gt;/zone/sleeping, also after a change by a
+      wall remote. Needs an add-on with I2C sniffer hardware. The sniffer runs all the time while this is on.<br>Do not send RF demands or
+      RF remote commands to the same zones, they overwrite each other.</p>
+    <div class="pure-control-group">
+      <label class="pure-radio" for="option-zonecontrol-1">Zone control (4F3A)</label>
+      <input id="option-zonecontrol-1" type="radio" name="option-itho_zonecontrol" value="1"> on
+      <input id="option-zonecontrol-0" type="radio" name="option-itho_zonecontrol" value="0"> off
+    </div>
     <legend><br>I2C safe guard:</legend>
     <p>The I2C safe guard is a protection mechanism ONLY for CVE fans with built-in humidity sensor (models with light
       grey

@@ -205,6 +205,7 @@ void sendQueryCounters(bool updateweb);
 void i2cDebugResult(const char *what, const std::string &text);
 void i2cDebugCommand(const std::string &cmd);
 void i2cServiceRaw(uint8_t dest, uint16_t msgClass, uint8_t type, const std::vector<uint8_t> &data);
+void i2cTunnelRaw(uint8_t dest, const std::vector<uint8_t> &modbus);
 void parseRF31DA(const uint8_t *payload, uint8_t len, uint8_t srcId0, uint8_t srcId1, uint8_t srcId2);
 void parseRF31D9(const uint8_t *payload, uint8_t len, uint8_t srcId0, uint8_t srcId1, uint8_t srcId2);
 void parseRF10D0(const uint8_t *payload, uint8_t len, uint8_t srcId0, uint8_t srcId1, uint8_t srcId2);
