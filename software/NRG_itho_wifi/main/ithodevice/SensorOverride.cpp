@@ -72,11 +72,11 @@ namespace
 
   // Send one 4F30 message until the reply is about the same item and passes the check
   template <typename Check>
-  bool exchange(uint8_t type, const uint8_t *data, size_t len, i2csvc::ManualOpItem &item, Check check)
+  bool exchange(uint8_t type, const uint8_t *data, size_t len, i2csvc::ManualOpItem &item, Check check, int attempts = ATTEMPTS)
   {
     uint8_t frame[i2csvc::MANUAL_OP_LEN + 7];
     const size_t n = i2csvc::buildFrame(frame, sizeof(frame), 0x82, i2csvc::CLASS_MANUAL_OP, type, data, len);
-    for (int i = 0; n && i < ATTEMPTS; i++)
+    for (int i = 0; n && i < attempts; i++)
     {
       if (i > 0)
         vTaskDelay(pdMS_TO_TICKS(RETRY_DELAY_MS));
@@ -107,13 +107,34 @@ namespace
                     { return hold == 0 ? r.value == 0 : r.value > 0 && r.value <= hold; });
   }
 
-  bool writeSensor(uint8_t index, int16_t raw, bool enable)
+  bool enableSensor(uint8_t index, int16_t raw)
   {
     uint8_t data[i2csvc::MANUAL_OP_LEN];
-    i2csvc::manualOpWrite(data, index, static_cast<uint16_t>(raw), enable);
+    i2csvc::manualOpWrite(data, index, static_cast<uint16_t>(raw), true);
     i2csvc::ManualOpItem item;
-    return exchange(i2csvc::TYPE_WRITE, data, sizeof(data), item, [raw, enable](const i2csvc::ManualOpItem &r)
-                    { return r.enabled == enable && (!enable || static_cast<int16_t>(r.value) == raw); });
+    return exchange(i2csvc::TYPE_WRITE, data, sizeof(data), item, [raw](const i2csvc::ManualOpItem &r)
+                    { return r.enabled && static_cast<int16_t>(r.value) == raw; });
+  }
+
+  // The unit counts every release, also of a sensor that is already off. At 0 it stops the countdown,
+  // and the other overrides then stay on. So only send a release when the sensor was just read as on.
+  bool releaseSensor(uint8_t index)
+  {
+    uint8_t data[i2csvc::MANUAL_OP_LEN];
+    i2csvc::manualOpWrite(data, index, 0, false);
+    i2csvc::ManualOpItem item;
+    for (int i = 0; i < ATTEMPTS; i++)
+    {
+      if (!readItem(index, item))
+        return false;
+      if (!item.enabled)
+        return true;
+      if (exchange(i2csvc::TYPE_WRITE, data, sizeof(data), item, [](const i2csvc::ManualOpItem &r)
+                   { return !r.enabled; }, 1))
+        return true;
+      vTaskDelay(pdMS_TO_TICKS(RETRY_DELAY_MS)); // the reply may be lost, read before the next try
+    }
+    return false;
   }
 
   // Both return the sensors that failed
@@ -136,7 +157,7 @@ namespace
         continue;
       }
       watched |= bit;
-      if (!writeSensor(index, raw[index - 1], true))
+      if (!enableSensor(index, raw[index - 1]))
         notSet |= bit;
     }
     return notSet;
@@ -154,7 +175,7 @@ namespace
       const uint8_t bit = 1 << (index - 1);
       if (!(mask & bit))
         continue;
-      if (readItem(index, item) && (!item.enabled || writeSensor(index, 0, false)))
+      if (releaseSensor(index))
         watched &= ~bit;
       else
         notReleased |= bit;

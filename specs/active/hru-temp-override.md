@@ -23,6 +23,7 @@ The unit has one countdown for all overrides (4F30 index 0, the hold time). When
 - [x] The add-on sends nothing between commands except queries
 - [x] Commands for all eight sensors sent right after each other all reach the unit. They are sent in one I2C job that is never dropped, and `error` names each sensor whose last command was not confirmed
 - [x] A release leaves overrides of fans and valves alone
+- [x] A release is only sent, or sent again, when the sensor was just read as on. A second release of the same sensor can stop the countdown of the other overrides
 - [x] Switching `itho_4f30` off releases the sensor overrides. The add-on repeats this every 30 s until the unit has confirmed it. A release over MQTT is accepted while the setting is off
 - [x] The state topic shows an override that ended by itself after the next status poll
 
@@ -35,6 +36,7 @@ The unit has one countdown for all overrides (4F30 index 0, the hold time). When
 
 - A wrong value can switch off the frost protection or disturb the bypass and flow control. Off by default, with a warning in the settings, on the API page and in the manual
 - One countdown for all sensors: a value for one sensor also keeps an old value of another sensor in use
+- The unit adds 1 to a count for each override message with enable 1 and subtracts 1 for each with enable 0, whether or not that override was on. When a release brings the count to 0, the countdown stops and the other overrides stay on. Seen in a simulation. The add-on avoids it, but another I2C master that releases an override that is off can still cause it. The next set command starts the countdown again
 - After a change of the hold time from 0 to another value, an active override keeps running without an end until the next value is sent
 - The unit does not reply for up to 1.5 s while it handles its own messages, and these can take the place of a reply. Measured on an HRU 300 ECO: 21 of 79 queries failed, up to 4 in a row. A message is tried up to 10 times, 300 ms apart, about 4 s. Other I2C jobs wait during that time
 - A power cycle of the unit always clears all overrides. A restart of the add-on alone, such as a firmware update, does not. The add-on reads all sensors after a start when the setting is on
@@ -48,6 +50,7 @@ The unit has one countdown for all overrides (4F30 index 0, the hold time). When
 - [x] Live, manual on an HRU 300 ECO (fw 10): all eight sensors at once, negative value, end of the hold time, release, indefinite, switching the setting off
 - [x] Live, manual: refused commands change nothing on the unit, also with the setting off
 - [x] Simulated unit, not in the repo: refusal reasons, the repeated release, `error`, an override that ends by itself, and a release while a fan and a valve override are on
+- [x] Simulated unit, not in the repo: a release with up to 30% of the messages and replies lost never stops the countdown of another override
 - [ ] Live, automated: `tests/mqtt/test_mqtt_responses.py`, refused commands only. Written, not run yet
 - [ ] Not tested live: a release while a fan or valve override is on, and the messages on `<base>/tempoverride` and `<base>/cmd/response`
 
