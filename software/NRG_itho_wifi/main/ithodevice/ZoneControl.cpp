@@ -42,11 +42,14 @@ namespace
     bool fromAddon = false; // source of the last change
     uint16_t co2 = 0xFFFF;
     uint16_t minutes = 0xFFFF; // left of the timer
+    uint32_t minutesAt = 0;    // house only: when that was, as nobody reports them after the start
     bool everRead = false;
     uint32_t lastRead = 0;
     bool readFailed = false;
     int pending[REG_COUNT]{-1, -1}; // commands not started yet
     int pendingMinutes = 0;         // with a pending MODE_TIMER
+    uint32_t demandAt = 0;          // last command with a demand, or the start
+    bool demandExpired = false;     // no command since then for the hold time
 
     // Only used by the jobs
     uint8_t block = 0; // index in blockSizes
@@ -68,6 +71,9 @@ namespace
   Zone zones[ZONE_COUNT];
   uint8_t nodesSeen = 0; // zones that the fan has polled
   volatile bool zoneSetup = false;
+  // The auto button of a remote for the house: the bridge reports medium, and the fan makes that auto
+  bool houseMedium = false;       // the last report was medium
+  bool houseMediumIsAuto = false; // the fan has done it, so the remote has no real medium
 
   // The command that is being carried out
   enum class Phase : uint8_t
@@ -83,7 +89,8 @@ namespace
     Phase phase = Phase::idle;
     uint8_t zone = 0;
     int todo[REG_COUNT]{-1, -1};
-    int minutes = -1; // still to write to REG_TIMER: before a timer, or 0 after the mode that replaces one
+    int minutes = -1; // still to write to REG_TIMER: before a timer, or 0 after the mode that replaces one. Not for the house
+    int houseMinutes = 0; // of the last house timer, which only the fan gets
     Reg reg = DEMAND;
     uint8_t tries = 0;
     Value before; // the mode and its source, to go back to when the bridge does not take a timer
@@ -118,7 +125,11 @@ namespace
     Zone &z = zones[zone];
     const Seen result = reconcile(z.values[reg], value, report, sameMask[reg]);
     if (result == Seen::adopted)
+    {
       z.fromAddon = z.values[reg].fromAddon;
+      if (reg == MODE)
+        z.minutes = 0xFFFF; // those of an older timer, the new ones come right after the mode
+    }
     return result;
   }
 
@@ -129,6 +140,8 @@ namespace
     const int zone = nodeZone(node);
     if (zone < 0)
       return;
+    if (zone == HOUSE && reg == REG_TIMER && value == 0)
+      return; // the bridge does not know the minutes of a house timer
     bool changed = false;
     portENTER_CRITICAL_SAFE(&mux);
     if (reg == REG_CO2)
@@ -140,6 +153,7 @@ namespace
     {
       changed = zones[zone].minutes != value;
       zones[zone].minutes = value;
+      zones[zone].minutesAt = millis();
     }
     else if (reg == REG_DEMAND)
       changed = seen(zone, DEMAND, value, true) != Seen::same;
@@ -159,7 +173,16 @@ namespace
       // The bridge tells the fan about a change by a remote or sensor
       if (fn == FN_REPORT && t.len >= 3 && t.len == 3 + 4u * t.m[2])
         for (size_t i = 3; i < t.len; i += 4)
-          takeReport(node, be16(t.m + i), be16(t.m + i + 2));
+        {
+          const uint16_t reg = be16(t.m + i), value = be16(t.m + i + 2);
+          if (nodeZone(node) == HOUSE && reg == REG_MODE)
+          {
+            houseMedium = (value & 0xFF) == MODE_MEDIUM;
+            if (houseMedium && houseMediumIsAuto)
+              continue; // the fan writes auto next
+          }
+          takeReport(node, reg, value);
+        }
       return;
     }
 
@@ -172,9 +195,13 @@ namespace
     const uint16_t reg = be16(t.m + 2);
     // The fan corrects a mode, for example of the other zone when one goes to autonight
     if (reg == REG_MODE)
+    {
+      if (zone == HOUSE && houseMedium && (be16(t.m + 7) & 0xFF) == MODE_AUTO)
+        houseMediumIsAuto = true;
       takeReport(node, reg, be16(t.m + 7));
+    }
     constexpr size_t setupPos = 7 + 2 * (REG_ZONE_SETUP - REG_FAN_STATUS);
-    if (reg == REG_FAN_STATUS && t.len >= setupPos + 2)
+    if (zone != HOUSE && reg == REG_FAN_STATUS && t.len >= setupPos + 2) // always 0 for the house
       zoneSetup = be16(t.m + setupPos) == 0;
   }
 
@@ -227,8 +254,11 @@ namespace
     const Seen modeSeen = seen(zone, MODE, mode, false);
     if (count > REG_CO2 - REG_DEMAND)
       z.co2 = co2;
-    if (count > REG_TIMER - REG_DEMAND)
+    if (count > REG_TIMER - REG_DEMAND && (zone != HOUSE || minutes != 0)) // 0: not known for the house
+    {
       z.minutes = minutes;
+      z.minutesAt = millis();
+    }
     // Not seen on the bus when it changed. The fan can have missed it too, or have got the repeat of an older command
     // after it: repair now.
     if (modeSeen == Seen::adopted && z.everRead)
@@ -297,7 +327,10 @@ namespace
           continue;
         }
         uint8_t m[MAX_MODBUS];
-        const size_t n = buildFanReport(m, zone, regAddress[r], f.value);
+        const bool houseTimer = zone == HOUSE && r == MODE && (f.value & 0xFF) == MODE_TIMER;
+        const size_t n = houseTimer ? buildHouseTimer(m, f.value, op.houseMinutes) : buildFanReport(m, zone, regAddress[r], f.value);
+        if (houseTimer)
+          takeReport(zoneNode(zone), REG_TIMER, op.houseMinutes);
         if (n && !tunnelSendToFan(m, n))
           W_LOG("I2C: zone %s: send to the fan failed", zoneNames[zone]);
         f.left--;
@@ -330,7 +363,7 @@ namespace
       {
         op.before = v;
         op.beforeFromAddon = z.fromAddon;
-        if (op.todo[r] != MODE_TIMER && isTimerMode(bridgeValue(v) & 0xFF))
+        if (op.zone != HOUSE && op.todo[r] != MODE_TIMER && isTimerMode(bridgeValue(v) & 0xFF))
           op.minutes = 0; // or the bridge could end the new mode when the old timer is over
       }
       beginWrite(v, value);
@@ -365,7 +398,7 @@ namespace
     pauseMs = 50 + op.tries * 37 % 200; // not every time at the same point of the fan's polling
   }
 
-  // Only the bridge can end a timer, so the fan does not get one that the bridge may not have
+  // Only the bridge can end the timer of a zone, so the fan does not get one that the bridge may not have
   void dropTimer()
   {
     W_LOG("I2C: zone %s: timer not confirmed by the bridge, dropped", zoneNames[op.zone]);
@@ -422,7 +455,9 @@ namespace
           if (op.todo[r] >= 0)
             op.phase = Phase::read;
         }
-        op.minutes = op.todo[MODE] == MODE_TIMER ? zones[zone].pendingMinutes : -1;
+        op.minutes = zone != HOUSE && op.todo[MODE] == MODE_TIMER ? zones[zone].pendingMinutes : -1;
+        if (zone == HOUSE && op.todo[MODE] == MODE_TIMER)
+          op.houseMinutes = zones[zone].pendingMinutes;
         portEXIT_CRITICAL(&mux);
         op.zone = zone;
         op.tries = 0;
@@ -448,7 +483,7 @@ namespace
 
     const uint16_t value = op.todo[op.reg];
     const char *what = op.reg == MODE ? "mode" : "demand";
-    const bool timer = op.reg == MODE && (value & 0xFF) == MODE_TIMER;
+    const bool timer = op.zone != HOUSE && op.reg == MODE && (value & 0xFF) == MODE_TIMER; // one that the bridge has to end
     if (getValue(op.zone, op.reg).value != value)
     {
       N_LOG("I2C: zone %s: %s changed by a remote, command dropped", name, what);
@@ -493,7 +528,7 @@ namespace
 
     if (readZone(op.zone) || op.tries >= READ_TRIES)
     {
-      // Without a confirmation too, except for a timer: ventilation matters more than the display of a remote
+      // Without a confirmation too, except for the timer of a zone: ventilation matters more than the display of a remote
       const Value v = getValue(op.zone, op.reg);
       if (timer && v.unconfirmed)
       {
@@ -522,13 +557,51 @@ namespace
     if (mode.unconfirmed || !(changed || millis() - z.lastRepair >= REPAIR_INTERVAL_MS))
       return;
     z.lastRepair = millis();
-    if (!isSendableMode(mode.value & 0xFF)) // not a timer either: its end is up to the bridge
+    if (!isSendableMode(mode.value & 0xFF)) // not a timer either: its end is up to the bridge, or for the house to the fan
       return;
+    if (zone == HOUSE)
+    {
+      // Auto for the house also puts both zones in auto, so do not repeat it: after a restart the fan would undo their modes
+      if ((mode.value & 0xFF) == MODE_AUTO)
+        return;
+      if ((mode.value & 0xFF) == MODE_MEDIUM && houseMediumIsAuto) // the fan missed the auto button
+      {
+        zoneControlSet(zone, MODE_AUTO, -1);
+        return;
+      }
+    }
     // Not the demand: the bridge does not have the one of the add-on, and a remembered one can be out of date
     sendToFanSoon(zone, MODE, mode.value, 1);
     z.repairCheck = true;
     z.repairedMode = mode.value;
     readSoon(zone, CHECK_DELAY_MS);
+  }
+
+  // Without a new demand for the hold time, whoever sent them is gone: back to what the zone's own sensors ask for. Also
+  // once after a start, as the fan can still have a demand from before it.
+  void expireDemand(uint8_t zone)
+  {
+    const uint32_t hold = systemConfig.itho_zonedemand_hold * 60000UL;
+    portENTER_CRITICAL(&mux);
+    Zone &z = zones[zone];
+    Value &v = z.values[DEMAND];
+    const bool expired = hold && v.known && !z.demandExpired && z.pending[DEMAND] < 0 && millis() - z.demandAt >= hold;
+    const uint16_t bridge = bridgeValue(v);
+    const uint16_t demand = bridge <= 100 ? bridge : 0;
+    if (expired)
+    {
+      z.demandExpired = true;
+      if (v.fromAddon)
+        z.fromAddon = false;
+      v = Value();
+      v.known = true;
+      v.value = demand;
+    }
+    portEXIT_CRITICAL(&mux);
+    if (!expired)
+      return;
+    N_LOG("I2C: zone %s: no new demand, back to %u", zoneNames[zone], demand);
+    sendToFanSoon(zone, DEMAND, demand, FAN_SENDS);
   }
 
   bool stepRead()
@@ -552,6 +625,7 @@ namespace
         portEXIT_CRITICAL(&mux);
         readSoon(zone, READ_INTERVAL_MS);
       }
+      expireDemand(zone);
       updateMQTTzones = true;
       return true;
     }
@@ -586,12 +660,12 @@ namespace
     for (Zone &z : zones)
     {
       z = Zone();
-      z.nextRead = z.lastRepair = millis();
+      z.nextRead = z.lastRepair = z.demandAt = millis();
     }
     portEXIT_CRITICAL(&mux);
     op.phase = Phase::idle;
     nodesSeen = 0;
-    zoneSetup = false;
+    zoneSetup = houseMedium = houseMediumIsAuto = false;
   }
 } // namespace
 
@@ -621,7 +695,11 @@ void zoneControlSet(uint8_t zone, int mode, int demand, int minutes)
     zones[zone].pendingMinutes = minutes;
   }
   if (demand >= 0)
+  {
     zones[zone].pending[DEMAND] = demand;
+    zones[zone].demandAt = millis();
+    zones[zone].demandExpired = false;
+  }
   portEXIT_CRITICAL(&mux);
 }
 
@@ -656,7 +734,8 @@ bool getZoneJSON(uint8_t zone, JsonObject root)
   const Value mode = zones[zone].values[MODE];
   const Value demand = zones[zone].values[DEMAND];
   const uint16_t co2 = zones[zone].co2;
-  const uint16_t minutes = zones[zone].minutes;
+  uint16_t minutes = zones[zone].minutes;
+  const uint32_t minutesAt = zones[zone].minutesAt;
   const bool fromAddon = zones[zone].fromAddon;
   const bool everRead = zones[zone].everRead;
   const bool readFailed = zones[zone].readFailed;
@@ -669,6 +748,11 @@ bool getZoneJSON(uint8_t zone, JsonObject root)
     root["mode"] = modeName(mode.value & 0xFF);
   else
     root["mode"] = nullptr;
+  if (zone == HOUSE && minutes > 0 && minutes != 0xFFFF)
+  {
+    const uint32_t passed = (millis() - minutesAt) / 60000;
+    minutes = passed < minutes ? minutes - passed : 1;
+  }
   if (!mode.known || !isTimerMode(mode.value & 0xFF))
     root["timer"] = 0;
   else if (minutes > 0 && minutes != 0xFFFF)

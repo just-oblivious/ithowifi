@@ -11,6 +11,9 @@
 
 using namespace duozone;
 
+constexpr uint8_t LIVING = 1;
+constexpr uint8_t SLEEPING = 2;
+
 void setUp() {}
 void tearDown() {}
 
@@ -32,16 +35,19 @@ static TunnelFrame tunnel(bool toFan, const uint8_t *modbus, size_t len)
 
 void test_zones()
 {
-  TEST_ASSERT_EQUAL_INT(0, zoneByName("living"));
-  TEST_ASSERT_EQUAL_INT(1, zoneByName("sleeping"));
-  TEST_ASSERT_EQUAL_INT(-1, zoneByName("house"));
+  TEST_ASSERT_EQUAL_INT(HOUSE, zoneByName("house"));
+  TEST_ASSERT_EQUAL_INT(LIVING, zoneByName("living"));
+  TEST_ASSERT_EQUAL_INT(SLEEPING, zoneByName("sleeping"));
+  TEST_ASSERT_EQUAL_INT(-1, zoneByName("kitchen"));
   TEST_ASSERT_EQUAL_INT(-1, zoneByName(""));
   TEST_ASSERT_EQUAL_INT(-1, zoneByName(nullptr));
-  TEST_ASSERT_EQUAL_UINT8(3, zoneNode(0));
-  TEST_ASSERT_EQUAL_UINT8(4, zoneNode(1));
-  TEST_ASSERT_EQUAL_INT(-1, nodeZone(2));
-  TEST_ASSERT_EQUAL_INT(0, nodeZone(3));
-  TEST_ASSERT_EQUAL_INT(1, nodeZone(4));
+  TEST_ASSERT_EQUAL_UINT8(2, zoneNode(HOUSE));
+  TEST_ASSERT_EQUAL_UINT8(3, zoneNode(LIVING));
+  TEST_ASSERT_EQUAL_UINT8(4, zoneNode(SLEEPING));
+  TEST_ASSERT_EQUAL_INT(-1, nodeZone(1));
+  TEST_ASSERT_EQUAL_INT(HOUSE, nodeZone(2));
+  TEST_ASSERT_EQUAL_INT(LIVING, nodeZone(3));
+  TEST_ASSERT_EQUAL_INT(SLEEPING, nodeZone(4));
   TEST_ASSERT_EQUAL_INT(-1, nodeZone(5));
 }
 
@@ -136,11 +142,11 @@ void test_build_modbus_frames()
   TEST_ASSERT_EQUAL_HEX8_ARRAY(read, m, sizeof(read));
 
   const uint8_t write[]{0x04, 0x10, 0xA0, 0x2E, 0x00, 0x01, 0x02, 0x07, 0x18};
-  TEST_ASSERT_EQUAL_UINT32(sizeof(write), buildBridgeWrite(m, 1, REG_MODE, 0x0718));
+  TEST_ASSERT_EQUAL_UINT32(sizeof(write), buildBridgeWrite(m, SLEEPING, REG_MODE, 0x0718));
   TEST_ASSERT_EQUAL_HEX8_ARRAY(write, m, sizeof(write));
 
   const uint8_t report[]{0x03, 0x66, 0x01, 0xA0, 0x28, 0x00, 0x2D};
-  TEST_ASSERT_EQUAL_UINT32(sizeof(report), buildFanReport(m, 0, REG_DEMAND, 45));
+  TEST_ASSERT_EQUAL_UINT32(sizeof(report), buildFanReport(m, LIVING, REG_DEMAND, 45));
   TEST_ASSERT_EQUAL_HEX8_ARRAY(report, m, sizeof(report));
 }
 
@@ -149,12 +155,45 @@ void test_write_builders_refuse()
   uint8_t m[MAX_MODBUS];
   TEST_ASSERT_EQUAL_UINT32(0, buildBridgeWrite(m, ZONE_COUNT, REG_MODE, 0x0118)); // no such zone
   TEST_ASSERT_EQUAL_UINT32(0, buildFanReport(m, ZONE_COUNT, REG_MODE, 0x0118));
-  TEST_ASSERT_EQUAL_UINT32(0, buildBridgeWrite(m, 0, REG_MODE, 0x0104)); // halts the fan
-  TEST_ASSERT_EQUAL_UINT32(0, buildFanReport(m, 0, REG_DEMAND, 101));
-  TEST_ASSERT_EQUAL_UINT32(0, buildFanReport(m, 0, REG_CO2, 600)); // not a register for the add-on
+  TEST_ASSERT_EQUAL_UINT32(0, buildBridgeWrite(m, LIVING, REG_MODE, 0x0104)); // halts the fan
+  TEST_ASSERT_EQUAL_UINT32(0, buildFanReport(m, LIVING, REG_DEMAND, 101));
+  TEST_ASSERT_EQUAL_UINT32(0, buildFanReport(m, LIVING, REG_CO2, 600)); // not a register for the add-on
   // The minutes of a timer only go to the bridge
-  TEST_ASSERT_EQUAL_UINT32(9, buildBridgeWrite(m, 0, REG_TIMER, 10));
-  TEST_ASSERT_EQUAL_UINT32(0, buildFanReport(m, 0, REG_TIMER, 10));
+  TEST_ASSERT_EQUAL_UINT32(9, buildBridgeWrite(m, LIVING, REG_TIMER, 10));
+  TEST_ASSERT_EQUAL_UINT32(0, buildFanReport(m, LIVING, REG_TIMER, 10));
+}
+
+void test_house_has_fewer_modes()
+{
+  TEST_ASSERT_TRUE(zoneHasMode(HOUSE, 0x01));
+  TEST_ASSERT_TRUE(zoneHasMode(HOUSE, 0x03));
+  TEST_ASSERT_TRUE(zoneHasMode(HOUSE, MODE_AUTO));
+  TEST_ASSERT_TRUE(zoneHasMode(HOUSE, MODE_TIMER));
+  TEST_ASSERT_FALSE(zoneHasMode(HOUSE, MODE_MEDIUM));
+  TEST_ASSERT_FALSE(zoneHasMode(HOUSE, MODE_AUTONIGHT));
+  TEST_ASSERT_TRUE(zoneHasMode(LIVING, MODE_MEDIUM));
+  TEST_ASSERT_TRUE(zoneHasMode(SLEEPING, MODE_AUTONIGHT));
+  TEST_ASSERT_FALSE(zoneHasMode(ZONE_COUNT, MODE_AUTO));
+
+  uint8_t m[MAX_MODBUS];
+  TEST_ASSERT_EQUAL_UINT32(0, buildBridgeWrite(m, HOUSE, REG_MODE, 0x0119));
+  TEST_ASSERT_EQUAL_UINT32(7, buildFanReport(m, HOUSE, REG_DEMAND, 45));
+  TEST_ASSERT_EQUAL_UINT32(0, buildFanReport(m, HOUSE, REG_DEMAND, 101)); // halts the fan
+  TEST_ASSERT_EQUAL_UINT32(0, buildFanReport(m, HOUSE, REG_DEMAND, 0xFFFF));
+  TEST_ASSERT_EQUAL_UINT32(0, buildBridgeWrite(m, HOUSE, REG_TIMER, 10)); // the fan runs that timer
+  TEST_ASSERT_EQUAL_UINT32(9, buildBridgeWrite(m, HOUSE, REG_MODE, 0x010D));
+}
+
+void test_house_timer()
+{
+  uint8_t m[MAX_MODBUS];
+  const uint8_t want[]{0x02, 0x66, 0x02, 0xA0, 0x2E, 0x05, 0x0D, 0xA0, 0x35, 0x00, 0x14}; // the minutes after the mode
+  TEST_ASSERT_EQUAL_UINT32(sizeof(want), buildHouseTimer(m, 0x050D, 20));
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(want, m, sizeof(want));
+  TEST_ASSERT_NULL(customRefusal(m, sizeof(want))); // well-formed
+  TEST_ASSERT_EQUAL_UINT32(0, buildHouseTimer(m, 0x050D, 0));
+  TEST_ASSERT_EQUAL_UINT32(0, buildHouseTimer(m, 0x050D, 45));
+  TEST_ASSERT_EQUAL_UINT32(0, buildHouseTimer(m, 0x0503, 20)); // not a timer
 }
 
 void test_parse_captured_frame()
@@ -213,7 +252,7 @@ void test_answer_to_read()
 void test_answer_to_write()
 {
   uint8_t req[MAX_MODBUS];
-  const size_t len = buildBridgeWrite(req, 0, REG_MODE, 0x0403);
+  const size_t len = buildBridgeWrite(req, LIVING, REG_MODE, 0x0403);
   const uint8_t good[]{0x03, 0x10, 0xA0, 0x2E, 0x00, 0x01};
   TEST_ASSERT_TRUE(Answer::ok == matchAnswer(tunnel(true, good, sizeof(good)), req, len));
   const uint8_t otherReg[]{0x03, 0x10, 0xA0, 0x35, 0x00, 0x01};
@@ -364,6 +403,8 @@ int main(int argc, char **argv)
   RUN_TEST(test_build_tunnel_length_limits);
   RUN_TEST(test_build_modbus_frames);
   RUN_TEST(test_write_builders_refuse);
+  RUN_TEST(test_house_has_fewer_modes);
+  RUN_TEST(test_house_timer);
   RUN_TEST(test_parse_captured_frame);
   RUN_TEST(test_parse_direction);
   RUN_TEST(test_parse_rejects_damaged_frames);

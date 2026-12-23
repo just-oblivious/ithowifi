@@ -55,6 +55,7 @@ public:
   uint8_t itho_2401;
   uint8_t itho_4210;
   uint8_t itho_zonecontrol; // HRU 250/300 Duo Zone mode and demand per zone over I2C (4F3A)
+  uint16_t itho_zonedemand_hold; // minutes (0-1440) that a demand stays without a new one, 0 = until the next
   uint8_t itho_forcemedium;
   uint8_t itho_vremoteapi;
   uint8_t itho_rf_support;

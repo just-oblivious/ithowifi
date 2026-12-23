@@ -1816,6 +1816,7 @@ document.addEventListener('DOMContentLoaded', function () {
           itho_2401: checkedVal('option-itho_2401'),
           itho_4210: checkedVal('option-itho_4210'),
           itho_zonecontrol: checkedVal('option-itho_zonecontrol'),
+          itho_zonedemand_hold: $val('itho_zonedemand_hold'),
           i2c_safe_guard: checkedVal('option-i2c_safe_guard'),
           i2c_sniffer: checkedVal('option-i2c_sniffer')
         }
@@ -6090,15 +6091,21 @@ Commands are sent as JSON to the MQTT command topic. The MQTT API supports mostl
                     Switch on "Zone control (4F3A)" in the system settings first. Works over I2C, without RF.<br><br>
                     {"zone":"living","zonemode":"high"}<br>
                     {"zone":"sleeping","zonemode":"auto","zonedemand":45}<br>
-                    {"zone":"living","zonetimer":10}<br><br>
-                    zone: living, sleeping<br>
-                    zonemode: low, medium, high, auto, autonight. Autonight always applies to both zones.<br>
+                    {"zone":"living","zonetimer":10}<br>
+                    {"zone":"house","zonemode":"high"}<br>
+                    {"zone":"house","zonedemand":60}<br><br>
+                    zone: living, sleeping, house. The house works next to the two zones: low for the house does not slow down a zone that
+                    needs more. It is the extract side of the unit, EXTRA in the zone menu of the display. Auto for the house, or the end of its timer, also puts both zones in auto.<br>
+                    zonemode: low, medium, high, auto, autonight. Autonight always applies to both zones. The house only has low, high and
+                    auto.<br>
                     zonetimer: 10, 20 or 30 minutes at high speed, instead of zonemode. The zone goes to auto afterwards, and zonemode ends
                     it earlier.<br>
                     zonedemand: whole percent, 0 to 100. Not in half percents like rfdemand. The unit only uses it in auto and autonight. It
-                    forgets the demand when it restarts, so repeat it regularly.<br><br>
+                    forgets the demand when it restarts, so repeat it regularly. "Zone demand hold time" in the system settings ends one that is not repeated. The one for the house only has effect when it asks for more
+                    air than the two zones together, 0 is off.<br><br>
                     Without a timer, a zone stays as it is until the next command or a button on a wall remote.<br>
-                    The state is published on &lt;base&gt;/zone/living and &lt;base&gt;/zone/sleeping: mode, timer (minutes left, 0 without a timer), demand, co2, source (addon or
+                    The state is published on &lt;base&gt;/zone/living, &lt;base&gt;/zone/sleeping and &lt;base&gt;/zone/house: mode, timer (minutes left, 0 without a timer,
+                    null when unknown, as with a timer from a remote for the house), demand, co2, source (addon or
                     remote), bridge_ok (the wall remotes have the last mode too) and age (seconds since the last read).<br><br>
                     REST API v2: GET /api/v2/duozone, and POST /api/v2/duozone with the same body.
                 </em>
@@ -7123,11 +7130,16 @@ var html_systemsettings_start = `
     <p><b>HRU 250/300 Duo Zone only:</b> controls the mode and demand of the living and sleeping zone over I2C, without RF, see the API
       page. Publishes them with the CO2 of each zone on &lt;base&gt;/zone/living and &lt;base&gt;/zone/sleeping, also after a change by a
       wall remote. Needs an add-on with I2C sniffer hardware. The sniffer runs all the time while this is on.<br>Do not send RF demands or
-      RF remote commands to the same zones, they overwrite each other.</p>
+      RF remote commands to the same zones, they overwrite each other.<br>The unit keeps a demand until the next one. With a hold time, the
+      add-on goes back to the demand of the zone's own sensors when it gets no new zonedemand in that time. 0 is off.</p>
     <div class="pure-control-group">
       <label class="pure-radio" for="option-zonecontrol-1">Zone control (4F3A)</label>
       <input id="option-zonecontrol-1" type="radio" name="option-itho_zonecontrol" value="1"> on
       <input id="option-zonecontrol-0" type="radio" name="option-itho_zonecontrol" value="0"> off
+    </div>
+    <div class="pure-control-group">
+      <label for="itho_zonedemand_hold">Zone demand hold time (min)</label>
+      <input id="itho_zonedemand_hold" type="number" min="0" max="1440" size="6">
     </div>
     <legend><br>I2C safe guard:</legend>
     <p>The I2C safe guard is a protection mechanism ONLY for CVE fans with built-in humidity sensor (models with light

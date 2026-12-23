@@ -125,7 +125,7 @@ static void mqttPublishWpuFaults()
     MQTTPublishJson(doc, topic);
 }
 
-// HRU 250/300 Duo Zone mode, demand and CO2 (retained) on <base>/zone/living and <base>/zone/sleeping
+// HRU 250/300 Duo Zone mode, demand and CO2 (retained) on <base>/zone/living, <base>/zone/sleeping and <base>/zone/house
 static void mqttPublishZones()
 {
   for (uint8_t zone = 0; zone < duozone::ZONE_COUNT; zone++)

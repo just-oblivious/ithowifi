@@ -27,7 +27,7 @@ namespace duozone
   constexpr uint16_t REG_DEMAND = 0xA028; // percent, 0xFFFF = none
   constexpr uint16_t REG_MODE = 0xA02E;   // high byte sequence number, low byte mode code
   constexpr uint16_t REG_CO2 = 0xA032;    // ppm, 0xFFFF = none
-  constexpr uint16_t REG_TIMER = 0xA035;  // minutes left, the bridge counts them down and then sets the mode to auto
+  constexpr uint16_t REG_TIMER = 0xA035;  // minutes left. For a zone the bridge counts them down and then sets the mode to auto
   constexpr uint16_t REG_FAN_STATUS = 0xA474; // block that the fan writes to each node
   constexpr uint16_t REG_ZONE_SETUP = 0xA482; // in that block: 0 while zone set-up runs
 
@@ -36,9 +36,11 @@ namespace duozone
 
   // ---------- zones ----------
 
-  constexpr uint8_t ZONE_COUNT = 2;
-  constexpr uint8_t FIRST_NODE = 3; // living 3, sleeping 4
-  inline const char *const zoneNames[ZONE_COUNT]{"living", "sleeping"};
+  // The house is a node of its own next to the two zones. The fan combines what all three ask for.
+  constexpr uint8_t ZONE_COUNT = 3;
+  constexpr uint8_t FIRST_NODE = 2; // house 2, living 3, sleeping 4
+  constexpr uint8_t HOUSE = 0;
+  inline const char *const zoneNames[ZONE_COUNT]{"house", "living", "sleeping"};
 
   constexpr uint8_t zoneNode(uint8_t zone) { return FIRST_NODE + zone; }
 
@@ -54,6 +56,7 @@ namespace duozone
 
   // ---------- modes ----------
 
+  constexpr uint8_t MODE_MEDIUM = 0x02;
   constexpr uint8_t MODE_AUTO = 0x18;
   constexpr uint8_t MODE_AUTONIGHT = 0x19;
   constexpr uint8_t MODE_TIMER = 0x0D; // what the remotes send for each of their timers, the minutes are in REG_TIMER
@@ -64,7 +67,7 @@ namespace duozone
     uint8_t code;
   };
   // The only codes the add-on sends, apart from MODE_TIMER. Many others halt the fan, see haltsFan().
-  inline constexpr Mode modes[]{{"low", 0x01}, {"medium", 0x02}, {"high", 0x03}, {"auto", MODE_AUTO}, {"autonight", MODE_AUTONIGHT}};
+  inline constexpr Mode modes[]{{"low", 0x01}, {"medium", MODE_MEDIUM}, {"high", 0x03}, {"auto", MODE_AUTO}, {"autonight", MODE_AUTONIGHT}};
 
   inline bool isSendableMode(uint8_t code)
   {
@@ -135,6 +138,22 @@ namespace duozone
            (reg == REG_TIMER && (value == 0 || isTimerLength(value)));
   }
 
+  // Modes for a command. The house has fewer: medium is what the bridge makes of the auto button of a remote, and autonight
+  // is only for the zones
+  inline bool zoneHasMode(uint8_t zone, uint8_t code)
+  {
+    return zone < ZONE_COUNT && (zone != HOUSE || (code != MODE_MEDIUM && code != MODE_AUTONIGHT));
+  }
+
+  // The same for a zone. The house gets the minutes of a timer through buildHouseTimer(). Medium too, when a remote has set
+  // that.
+  inline bool isWritable(uint8_t zone, uint16_t reg, uint16_t value)
+  {
+    if (zone >= ZONE_COUNT || !isWritable(reg, value))
+      return false;
+    return zone != HOUSE || reg == REG_DEMAND || (reg == REG_MODE && (value & 0xFF) != MODE_AUTONIGHT);
+  }
+
   // The fan ignores a mode word equal to its last one, so every new one has the next sequence number
   inline uint16_t nextModeWord(uint16_t current, uint8_t code)
   {
@@ -184,7 +203,7 @@ namespace duozone
 
   inline size_t buildBridgeWrite(uint8_t (&out)[MAX_MODBUS], uint8_t zone, uint16_t reg, uint16_t value)
   {
-    if (zone >= ZONE_COUNT || !isWritable(reg, value))
+    if (!isWritable(zone, reg, value))
       return 0;
     const uint8_t m[]{zoneNode(zone), FN_WRITE, static_cast<uint8_t>(reg >> 8), static_cast<uint8_t>(reg), 0, 1, 2,
                       static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value)};
@@ -194,12 +213,25 @@ namespace duozone
 
   inline size_t buildFanReport(uint8_t (&out)[MAX_MODBUS], uint8_t zone, uint16_t reg, uint16_t value)
   {
-    if (zone >= ZONE_COUNT || reg == REG_TIMER || !isWritable(reg, value))
+    if (reg == REG_TIMER || !isWritable(zone, reg, value))
       return 0;
     const uint8_t m[]{zoneNode(zone), FN_REPORT, 1, static_cast<uint8_t>(reg >> 8), static_cast<uint8_t>(reg),
                       static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value)};
     memcpy(out, m, sizeof(m));
     return sizeof(m);
+  }
+
+  // Start a timer for the house. The fan runs and ends that one itself. The minutes have to come after the mode, which
+  // alone means 10 minutes.
+  inline size_t buildHouseTimer(uint8_t (&out)[MAX_MODBUS], uint16_t word, uint16_t minutes)
+  {
+    size_t n = (word & 0xFF) == MODE_TIMER && isTimerLength(minutes) ? buildFanReport(out, HOUSE, REG_MODE, word) : 0;
+    if (n == 0)
+      return 0;
+    out[2] = 2; // pairs
+    for (const uint8_t b : {REG_TIMER >> 8, REG_TIMER & 0xFF, minutes >> 8, minutes & 0xFF})
+      out[n++] = b;
+    return n;
   }
 
   // A frame between fan and bridge, as seen by the sniffer

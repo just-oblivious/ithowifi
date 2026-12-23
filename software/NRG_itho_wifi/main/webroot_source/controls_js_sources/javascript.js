@@ -1815,6 +1815,7 @@ document.addEventListener('DOMContentLoaded', function () {
           itho_2401: checkedVal('option-itho_2401'),
           itho_4210: checkedVal('option-itho_4210'),
           itho_zonecontrol: checkedVal('option-itho_zonecontrol'),
+          itho_zonedemand_hold: $val('itho_zonedemand_hold'),
           i2c_safe_guard: checkedVal('option-i2c_safe_guard'),
           i2c_sniffer: checkedVal('option-i2c_sniffer')
         }

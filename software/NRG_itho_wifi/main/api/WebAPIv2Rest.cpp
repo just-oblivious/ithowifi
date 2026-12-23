@@ -1219,7 +1219,7 @@ static void handleGetDuoZone(AsyncWebServerRequest *request)
 
 // POST /api/v2/duozone
 // Body: {"zone":"living","zonemode":"auto","zonedemand":45}, mode or demand or both. The demand is in whole percent.
-// "zonetimer":10 (or 20, 30 minutes) instead of the mode starts a timer.
+// "zonetimer":10 (or 20, 30 minutes) instead of the mode starts a timer. "zone":"house" has no medium and autonight.
 static void handlePostDuoZone(AsyncWebServerRequest *request, JsonVariant &json)
 {
   if (!checkRestAuth(request))

@@ -1130,7 +1130,7 @@ ApiResponse::api_response_status_t processZoneCommand(JsonObject params, JsonDoc
   const int zone = duozone::zoneByName(name);
   if (zone < 0)
   {
-    response["failreason"] = "unknown zone, options: living, sleeping";
+    response["failreason"] = "unknown zone, options: living, sleeping, house";
     return ApiResponse::status::FAIL;
   }
 
@@ -1138,6 +1138,11 @@ ApiResponse::api_response_status_t processZoneCommand(JsonObject params, JsonDoc
   if (hasMode && !duozone::modeByName(params["zonemode"] | "", mode))
   {
     response["failreason"] = "unknown zonemode, options: low, medium, high, auto, autonight";
+    return ApiResponse::status::FAIL;
+  }
+  if (hasMode && !duozone::zoneHasMode(zone, mode))
+  {
+    response["failreason"] = "zonemode for the house must be low, high or auto";
     return ApiResponse::status::FAIL;
   }
   const float minutes = params["zonetimer"].is<float>() ? params["zonetimer"].as<float>() : 0.0f;

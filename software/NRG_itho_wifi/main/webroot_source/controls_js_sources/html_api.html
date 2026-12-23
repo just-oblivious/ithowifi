@@ -407,15 +407,21 @@ Commands are sent as JSON to the MQTT command topic. The MQTT API supports mostl
                     Switch on "Zone control (4F3A)" in the system settings first. Works over I2C, without RF.<br><br>
                     {"zone":"living","zonemode":"high"}<br>
                     {"zone":"sleeping","zonemode":"auto","zonedemand":45}<br>
-                    {"zone":"living","zonetimer":10}<br><br>
-                    zone: living, sleeping<br>
-                    zonemode: low, medium, high, auto, autonight. Autonight always applies to both zones.<br>
+                    {"zone":"living","zonetimer":10}<br>
+                    {"zone":"house","zonemode":"high"}<br>
+                    {"zone":"house","zonedemand":60}<br><br>
+                    zone: living, sleeping, house. The house works next to the two zones: low for the house does not slow down a zone that
+                    needs more. It is the extract side of the unit, EXTRA in the zone menu of the display. Auto for the house, or the end of its timer, also puts both zones in auto.<br>
+                    zonemode: low, medium, high, auto, autonight. Autonight always applies to both zones. The house only has low, high and
+                    auto.<br>
                     zonetimer: 10, 20 or 30 minutes at high speed, instead of zonemode. The zone goes to auto afterwards, and zonemode ends
                     it earlier.<br>
                     zonedemand: whole percent, 0 to 100. Not in half percents like rfdemand. The unit only uses it in auto and autonight. It
-                    forgets the demand when it restarts, so repeat it regularly.<br><br>
+                    forgets the demand when it restarts, so repeat it regularly. "Zone demand hold time" in the system settings ends one that is not repeated. The one for the house only has effect when it asks for more
+                    air than the two zones together, 0 is off.<br><br>
                     Without a timer, a zone stays as it is until the next command or a button on a wall remote.<br>
-                    The state is published on &lt;base&gt;/zone/living and &lt;base&gt;/zone/sleeping: mode, timer (minutes left, 0 without a timer), demand, co2, source (addon or
+                    The state is published on &lt;base&gt;/zone/living, &lt;base&gt;/zone/sleeping and &lt;base&gt;/zone/house: mode, timer (minutes left, 0 without a timer,
+                    null when unknown, as with a timer from a remote for the house), demand, co2, source (addon or
                     remote), bridge_ok (the wall remotes have the last mode too) and age (seconds since the last read).<br><br>
                     REST API v2: GET /api/v2/duozone, and POST /api/v2/duozone with the same body.
                 </em>

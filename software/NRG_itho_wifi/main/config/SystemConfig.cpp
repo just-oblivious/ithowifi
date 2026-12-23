@@ -72,6 +72,7 @@ SystemConfig::SystemConfig()
   itho_2401 = 1;
   itho_4210 = 0;
   itho_zonecontrol = 0;
+  itho_zonedemand_hold = 0;
   itho_forcemedium = 0;
   itho_vremoteapi = 0;
   itho_rf_support = 1;
@@ -477,6 +478,15 @@ bool SystemConfig::set(JsonObject obj)
     updated = true;
     itho_zonecontrol = obj["itho_zonecontrol"];
   }
+  if (!obj["itho_zonedemand_hold"].isNull())
+  {
+    updated = true;
+    // 0 is indefinite, so an empty or invalid field must not become 0
+    const float hold = obj["itho_zonedemand_hold"].as<float>();
+    const char *str = obj["itho_zonedemand_hold"].as<const char *>();
+    if (hold >= 0 && hold <= 1440 && (str == nullptr || isdigit(static_cast<unsigned char>(str[0]))))
+      itho_zonedemand_hold = static_cast<uint16_t>(hold);
+  }
   if (!obj["itho_forcemedium"].isNull())
   {
     updated = true;
@@ -579,6 +589,7 @@ void SystemConfig::get(JsonObject obj) const
     obj["itho_2401"] = itho_2401;
     obj["itho_4210"] = itho_4210;
     obj["itho_zonecontrol"] = itho_zonecontrol;
+    obj["itho_zonedemand_hold"] = itho_zonedemand_hold;
     obj["itho_forcemedium"] = itho_forcemedium;
     obj["itho_vremoteapi"] = itho_vremoteapi;
     obj["nonQ_cmd_clearsQ"] = nonQ_cmd_clearsQ;
