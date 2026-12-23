@@ -57,7 +57,7 @@ The debug page can send a custom Modbus frame through the tunnel and shows the a
 ## Test Requirements
 
 - [x] Not in the repo: the frames against known ones and a 30-minute bus capture, and the state machine against a simulated fan and bridge that lose frames
-- [ ] Native unit test for `zone_frames.h`
+- [x] Native unit test `test_native_zone_frames`: writable values, frames, answers, custom frames and the last-one-wins rule
 - [x] Live, manual: modes, demand and autonight on both zones, buttons on the wall remote of the living zone, 20 mode writes in a row to the bridge
 
 ## Rollback Strategy
