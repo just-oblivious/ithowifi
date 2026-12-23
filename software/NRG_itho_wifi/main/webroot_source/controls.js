@@ -6076,7 +6076,7 @@ Commands are sent as JSON to the MQTT command topic. The MQTT API supports mostl
             <td colspan="6"><b>Commands only for HRU 250/300 Duo Zone devices</b></td>
         </tr>
         <tr>
-            <td>zone, zonemode, zonedemand</td>
+            <td>zone, zonemode, zonetimer, zonedemand</td>
             <td>JSON</td>
             <td>see comments</td>
             <td>JSON</td>
@@ -6089,13 +6089,16 @@ Commands are sent as JSON to the MQTT command topic. The MQTT API supports mostl
                 <em>
                     Switch on "Zone control (4F3A)" in the system settings first. Works over I2C, without RF.<br><br>
                     {"zone":"living","zonemode":"high"}<br>
-                    {"zone":"sleeping","zonemode":"auto","zonedemand":45}<br><br>
+                    {"zone":"sleeping","zonemode":"auto","zonedemand":45}<br>
+                    {"zone":"living","zonetimer":10}<br><br>
                     zone: living, sleeping<br>
                     zonemode: low, medium, high, auto, autonight. Autonight always applies to both zones.<br>
+                    zonetimer: 10, 20 or 30 minutes at high speed, instead of zonemode. The zone goes to auto afterwards, and zonemode ends
+                    it earlier.<br>
                     zonedemand: whole percent, 0 to 100. Not in half percents like rfdemand. The unit only uses it in auto and autonight. It
                     forgets the demand when it restarts, so repeat it regularly.<br><br>
-                    A zone stays as it is until the next command or a button on a wall remote. There are no timers.<br>
-                    The state is published on &lt;base&gt;/zone/living and &lt;base&gt;/zone/sleeping: mode, demand, co2, source (addon or
+                    Without a timer, a zone stays as it is until the next command or a button on a wall remote.<br>
+                    The state is published on &lt;base&gt;/zone/living and &lt;base&gt;/zone/sleeping: mode, timer (minutes left, 0 without a timer), demand, co2, source (addon or
                     remote), bridge_ok (the wall remotes have the last mode too) and age (seconds since the last read).<br><br>
                     REST API v2: GET /api/v2/duozone, and POST /api/v2/duozone with the same body.
                 </em>

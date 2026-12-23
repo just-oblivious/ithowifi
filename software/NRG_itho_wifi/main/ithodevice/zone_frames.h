@@ -27,6 +27,7 @@ namespace duozone
   constexpr uint16_t REG_DEMAND = 0xA028; // percent, 0xFFFF = none
   constexpr uint16_t REG_MODE = 0xA02E;   // high byte sequence number, low byte mode code
   constexpr uint16_t REG_CO2 = 0xA032;    // ppm, 0xFFFF = none
+  constexpr uint16_t REG_TIMER = 0xA035;  // minutes left, the bridge counts them down and then sets the mode to auto
   constexpr uint16_t REG_FAN_STATUS = 0xA474; // block that the fan writes to each node
   constexpr uint16_t REG_ZONE_SETUP = 0xA482; // in that block: 0 while zone set-up runs
 
@@ -55,13 +56,14 @@ namespace duozone
 
   constexpr uint8_t MODE_AUTO = 0x18;
   constexpr uint8_t MODE_AUTONIGHT = 0x19;
+  constexpr uint8_t MODE_TIMER = 0x0D; // what the remotes send for each of their timers, the minutes are in REG_TIMER
 
   struct Mode
   {
     const char *name;
     uint8_t code;
   };
-  // The only codes the add-on sends. Many others halt the fan, see haltsFan().
+  // The only codes the add-on sends, apart from MODE_TIMER. Many others halt the fan, see haltsFan().
   inline constexpr Mode modes[]{{"low", 0x01}, {"medium", 0x02}, {"high", 0x03}, {"auto", MODE_AUTO}, {"autonight", MODE_AUTONIGHT}};
 
   inline bool isSendableMode(uint8_t code)
@@ -83,6 +85,11 @@ namespace duozone
     return false;
   }
 
+  inline bool isTimerMode(uint8_t code) { return code >= 0x0B && code <= 0x14; }
+
+  // The lengths that the remotes have
+  inline bool isTimerLength(int minutes) { return minutes == 10 || minutes == 20 || minutes == 30; }
+
   // Name of any FanInfo code, as in fanInfo (error_info_labels.h): a remote can select more than the add-on sends
   inline std::string modeName(uint8_t code)
   {
@@ -91,8 +98,8 @@ namespace duozone
         return m.name;
     if (code >= 0x04 && code <= 0x0A)
       return "speed " + std::to_string(code);
-    if (code >= 0x0B && code <= 0x14)
-      return "timer"; // the remotes send 0x0D for each of their timers, the minutes are in A035
+    if (isTimerMode(code))
+      return "timer";
     switch (code)
     {
     case 0x00:
@@ -120,10 +127,12 @@ namespace duozone
     return (code >= 0x04 && code <= 0x0C) || (code >= 0x0E && code <= 0x14) || code > MODE_AUTONIGHT;
   }
 
-  // What the zone control may write: these two registers only, with values that are known to be safe
+  // What the zone control may write: these registers only, with values that are known to be safe
   inline bool isWritable(uint16_t reg, uint16_t value)
   {
-    return (reg == REG_DEMAND && value <= 100) || (reg == REG_MODE && isSendableMode(value & 0xFF));
+    const uint8_t code = value & 0xFF;
+    return (reg == REG_DEMAND && value <= 100) || (reg == REG_MODE && (isSendableMode(code) || code == MODE_TIMER)) ||
+           (reg == REG_TIMER && (value == 0 || isTimerLength(value)));
   }
 
   // The fan ignores a mode word equal to its last one, so every new one has the next sequence number
@@ -185,7 +194,7 @@ namespace duozone
 
   inline size_t buildFanReport(uint8_t (&out)[MAX_MODBUS], uint8_t zone, uint16_t reg, uint16_t value)
   {
-    if (zone >= ZONE_COUNT || !isWritable(reg, value))
+    if (zone >= ZONE_COUNT || reg == REG_TIMER || !isWritable(reg, value))
       return 0;
     const uint8_t m[]{zoneNode(zone), FN_REPORT, 1, static_cast<uint8_t>(reg >> 8), static_cast<uint8_t>(reg),
                       static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value)};

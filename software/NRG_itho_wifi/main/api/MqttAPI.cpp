@@ -322,7 +322,7 @@ void mqttCallback(const char *topic, const byte *payload, unsigned int length)
         mqttSendResponse("success", "manual_operation", nullptr);
         clean_cmd_topic = true;
       }
-      if (!root["zonemode"].isNull() || !root["zonedemand"].isNull())
+      if (!root["zonemode"].isNull() || !root["zonetimer"].isNull() || !root["zonedemand"].isNull())
       {
         jsonCmd = true;
         JsonDocument responseDoc;

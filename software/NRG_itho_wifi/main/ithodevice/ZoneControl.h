@@ -7,7 +7,8 @@
 // then to the fan, which does not. What the remotes and RF sensors ask for is read from the bridge every 30 s, and
 // changes are also picked up from the bus when they happen. The last one wins, whoever it is.
 //
-// The fan has no timeout: a zone stays as it is until the next command.
+// The fan has no timeout: a zone stays as it is until the next command. Only the bridge can end a timer, so the fan gets
+// a timer after the bridge has confirmed it, and not at all without that.
 //
 // Needs an add-on with I2C sniffer, see ZoneTunnel.h.
 
@@ -18,14 +19,16 @@ extern bool updateMQTTzones;
 
 // Why a command is not possible now, nullptr when it is
 const char *zoneControlUnavailable();
-// Queue a command, -1 leaves the mode or demand as it is. zone and mode code: see zone_frames.h.
-void zoneControlSet(uint8_t zone, int mode, int demand);
+// Queue a command, -1 leaves the mode or demand as it is. zone and mode code: see zone_frames.h. minutes: only for
+// MODE_TIMER.
+void zoneControlSet(uint8_t zone, int mode, int demand, int minutes = 0);
 
 // Runs from the system control loop, queues at most one I2C job at a time
 void zoneControlLoop();
 
 // Fills root with the state of a zone:
-//   mode       "low", "medium", "high", "auto", "autonight" or another mode that a remote can select
+//   mode       "low", "medium", "high", "auto", "autonight", "timer" or another mode that a remote can select
+//   timer      minutes left according to the bridge, 0 without a timer, null when not known
 //   demand     percent, null without one. The fan only uses it in auto and autonight
 //   co2        ppm from the zone's CO2 sensor, null without one
 //   source     "addon" when the mode or demand that changed last came from the add-on, otherwise "remote"

@@ -1219,6 +1219,7 @@ static void handleGetDuoZone(AsyncWebServerRequest *request)
 
 // POST /api/v2/duozone
 // Body: {"zone":"living","zonemode":"auto","zonedemand":45}, mode or demand or both. The demand is in whole percent.
+// "zonetimer":10 (or 20, 30 minutes) instead of the mode starts a timer.
 static void handlePostDuoZone(AsyncWebServerRequest *request, JsonVariant &json)
 {
   if (!checkRestAuth(request))
@@ -1233,7 +1234,7 @@ static void handlePostDuoZone(AsyncWebServerRequest *request, JsonVariant &json)
     sendSuccess(request, data);
   }
   else
-    sendFail(request, responseDoc["failreason"] | "missing required field: zonemode or zonedemand", responseDoc["code"] | 400);
+    sendFail(request, responseDoc["failreason"] | "missing required field: zonemode, zonetimer or zonedemand", responseDoc["code"] | 400);
 }
 
 // POST /api/v2/autotemp/rooms/refresh (no body)

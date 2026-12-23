@@ -1106,13 +1106,15 @@ ApiResponse::api_response_status_t processSetOutsideTemperature(JsonObject param
   return ApiResponse::status::SUCCESS;
 }
 
-// Sets the mode ("zonemode"), the demand ("zonedemand") or both of a zone ("zone") of an HRU 250/300 Duo Zone.
+// Sets the mode ("zonemode") or a timer ("zonetimer"), the demand ("zonedemand") or both of a zone ("zone") of an
+// HRU 250/300 Duo Zone.
 // Success means the command is queued, the result is on MQTT <base>/zone/<name> and in GET /api/v2/duozone.
 ApiResponse::api_response_status_t processZoneCommand(JsonObject params, JsonDocument &response)
 {
   const bool hasMode = !params["zonemode"].isNull();
+  const bool hasTimer = !params["zonetimer"].isNull();
   const bool hasDemand = !params["zonedemand"].isNull();
-  if (!hasMode && !hasDemand)
+  if (!hasMode && !hasTimer && !hasDemand)
     return ApiResponse::status::CONTINUE;
 
   const char *name = params["zone"] | "";
@@ -1138,6 +1140,14 @@ ApiResponse::api_response_status_t processZoneCommand(JsonObject params, JsonDoc
     response["failreason"] = "unknown zonemode, options: low, medium, high, auto, autonight";
     return ApiResponse::status::FAIL;
   }
+  const float minutes = params["zonetimer"].is<float>() ? params["zonetimer"].as<float>() : 0.0f;
+  if (hasTimer && (hasMode || minutes != floorf(minutes) || !duozone::isTimerLength(static_cast<int>(minutes))))
+  {
+    response["failreason"] = "zonetimer must be 10, 20 or 30 (minutes), without zonemode";
+    return ApiResponse::status::FAIL;
+  }
+  if (hasTimer)
+    mode = duozone::MODE_TIMER;
   // Whole percent, but 45.0 is fine: Home Assistant sends numbers that way
   const float demand = params["zonedemand"].is<float>() ? params["zonedemand"].as<float>() : -1.0f;
   if (hasDemand && !(demand >= 0 && demand <= 100 && demand == floorf(demand)))
@@ -1146,7 +1156,7 @@ ApiResponse::api_response_status_t processZoneCommand(JsonObject params, JsonDoc
     return ApiResponse::status::FAIL;
   }
 
-  zoneControlSet(zone, hasMode ? mode : -1, hasDemand ? static_cast<int>(demand) : -1);
+  zoneControlSet(zone, hasMode || hasTimer ? mode : -1, hasDemand ? static_cast<int>(demand) : -1, static_cast<int>(minutes));
   response.remove("code");
   return ApiResponse::status::SUCCESS;
 }

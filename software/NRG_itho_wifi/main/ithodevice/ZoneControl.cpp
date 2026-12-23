@@ -33,18 +33,20 @@ namespace
   constexpr uint16_t sameMask[REG_COUNT]{0xFFFF, 0x00FF};
 
   // Registers read in one go from REG_DEMAND on. A block with a register that the node does not have, or has no value
-  // for, is refused as a whole, so the CO2 is left out then, and after that the two registers are read one by one.
-  constexpr uint8_t blockSizes[]{REG_CO2 - REG_DEMAND + 1, REG_MODE - REG_DEMAND + 1, 1};
+  // for, is refused as a whole, so the timer is left out then, then the CO2, and after that the two registers are read one by one.
+  constexpr uint8_t blockSizes[]{REG_TIMER - REG_DEMAND + 1, REG_CO2 - REG_DEMAND + 1, REG_MODE - REG_DEMAND + 1, 1};
 
   struct Zone
   {
     Value values[REG_COUNT];
     bool fromAddon = false; // source of the last change
     uint16_t co2 = 0xFFFF;
+    uint16_t minutes = 0xFFFF; // left of the timer
     bool everRead = false;
     uint32_t lastRead = 0;
     bool readFailed = false;
     int pending[REG_COUNT]{-1, -1}; // commands not started yet
+    int pendingMinutes = 0;         // with a pending MODE_TIMER
 
     // Only used by the jobs
     uint8_t block = 0; // index in blockSizes
@@ -72,6 +74,7 @@ namespace
   {
     idle,
     read,
+    minutes,
     write,
     verify
   };
@@ -80,8 +83,11 @@ namespace
     Phase phase = Phase::idle;
     uint8_t zone = 0;
     int todo[REG_COUNT]{-1, -1};
+    int minutes = -1; // still to write to REG_TIMER: before a timer, or 0 after the mode that replaces one
     Reg reg = DEMAND;
     uint8_t tries = 0;
+    Value before; // the mode and its source, to go back to when the bridge does not take a timer
+    bool beforeFromAddon = false;
   } op;
 
   bool running = false;
@@ -130,6 +136,11 @@ namespace
       changed = zones[zone].co2 != value;
       zones[zone].co2 = value;
     }
+    else if (reg == REG_TIMER)
+    {
+      changed = zones[zone].minutes != value;
+      zones[zone].minutes = value;
+    }
     else if (reg == REG_DEMAND)
       changed = seen(zone, DEMAND, value, true) != Seen::same;
     else if (reg == REG_MODE)
@@ -175,7 +186,7 @@ namespace
     Zone &z = zones[zone];
     const uint8_t count = blockSizes[z.block];
     const uint8_t requests = count == 1 ? 2 : 1;
-    uint16_t demand = 0, mode = 0, co2 = 0;
+    uint16_t demand = 0, mode = 0, co2 = 0, minutes = 0;
     for (uint8_t i = 0; i < requests; i++)
     {
       uint8_t m[MAX_MODBUS];
@@ -187,7 +198,9 @@ namespace
       {
         z.block++;
         portENTER_CRITICAL(&mux);
-        z.co2 = 0xFFFF; // from now on only from reports
+        z.minutes = 0xFFFF; // from now on only from reports
+        if (blockSizes[z.block] <= REG_CO2 - REG_DEMAND)
+          z.co2 = 0xFFFF;
         portEXIT_CRITICAL(&mux);
         W_LOG("I2C: zone %s: block of %u registers refused by the bridge", zoneNames[zone], count);
       }
@@ -205,6 +218,8 @@ namespace
         mode = be16(data + 2 * (REG_MODE - REG_DEMAND));
       if (count > REG_CO2 - REG_DEMAND)
         co2 = be16(data + 2 * (REG_CO2 - REG_DEMAND));
+      if (count > REG_TIMER - REG_DEMAND)
+        minutes = be16(data + 2 * (REG_TIMER - REG_DEMAND));
     }
 
     portENTER_CRITICAL(&mux);
@@ -212,6 +227,8 @@ namespace
     const Seen modeSeen = seen(zone, MODE, mode, false);
     if (count > REG_CO2 - REG_DEMAND)
       z.co2 = co2;
+    if (count > REG_TIMER - REG_DEMAND)
+      z.minutes = minutes;
     // Not seen on the bus when it changed. The fan can have missed it too, or have got the repeat of an older command
     // after it: repair now.
     if (modeSeen == Seen::adopted && z.everRead)
@@ -225,14 +242,20 @@ namespace
     return true;
   }
 
+  // Write a register of the bridge, once
+  TunnelResult writeRegister(uint8_t zone, uint16_t reg, uint16_t value, uint8_t tryNr)
+  {
+    uint8_t m[MAX_MODBUS];
+    TunnelAnswer answer;
+    const size_t n = buildBridgeWrite(m, zone, reg, value);
+    return n ? tunnelRequest(m, n, tryNr % 2 == 0, answer) : TunnelResult::invalid;
+  }
+
   // Write the current mode of the add-on to the bridge, once
   TunnelResult writeBridge(uint8_t zone, uint8_t tryNr)
   {
     const uint16_t value = getValue(zone, MODE).value;
-    uint8_t m[MAX_MODBUS];
-    TunnelAnswer answer;
-    const size_t n = buildBridgeWrite(m, zone, REG_MODE, value);
-    const TunnelResult result = n ? tunnelRequest(m, n, tryNr % 2 == 0, answer) : TunnelResult::invalid;
+    const TunnelResult result = writeRegister(zone, REG_MODE, value, tryNr);
     if (result == TunnelResult::ok)
     {
       portENTER_CRITICAL(&mux);
@@ -292,16 +315,33 @@ namespace
     {
       if (op.todo[r] < 0)
         continue;
+      if (r == MODE && op.minutes > 0) // the length first, so that the bridge has it when the timer starts
+      {
+        op.phase = Phase::minutes;
+        return;
+      }
       op.reg = static_cast<Reg>(r);
       op.phase = Phase::write;
       portENTER_CRITICAL(&mux);
       Zone &z = zones[op.zone];
       Value &v = z.values[r];
       const uint16_t value = r == MODE ? nextModeWord(bridgeValue(v), op.todo[r]) : op.todo[r];
+      if (r == MODE)
+      {
+        op.before = v;
+        op.beforeFromAddon = z.fromAddon;
+        if (op.todo[r] != MODE_TIMER && isTimerMode(bridgeValue(v) & 0xFF))
+          op.minutes = 0; // or the bridge could end the new mode when the old timer is over
+      }
       beginWrite(v, value);
       z.fromAddon = true;
       portEXIT_CRITICAL(&mux);
       op.todo[r] = value; // from here on the whole register, to see whether a remote changes it
+      return;
+    }
+    if (op.minutes == 0)
+    {
+      op.phase = Phase::minutes;
       return;
     }
     op.phase = Phase::idle;
@@ -319,6 +359,55 @@ namespace
     nextWrite();
   }
 
+  void retryLater()
+  {
+    pauseStart = millis();
+    pauseMs = 50 + op.tries * 37 % 200; // not every time at the same point of the fan's polling
+  }
+
+  // Only the bridge can end a timer, so the fan does not get one that the bridge may not have
+  void dropTimer()
+  {
+    W_LOG("I2C: zone %s: timer not confirmed by the bridge, dropped", zoneNames[op.zone]);
+    portENTER_CRITICAL(&mux);
+    Zone &z = zones[op.zone];
+    if (z.values[MODE].unconfirmed && z.values[MODE].value == op.todo[MODE])
+    {
+      z.values[MODE] = op.before;
+      z.fromAddon = op.beforeFromAddon;
+    }
+    portEXIT_CRITICAL(&mux);
+    op.minutes = 0; // the bridge has them already
+    finishWrite(false);
+  }
+
+  // The minutes of a timer: one try to write them
+  void stepMinutes()
+  {
+    // A remote can have started a new timer after the add-on's mode, that one keeps its minutes
+    const bool needed = op.minutes > 0 || !isTimerMode(getValue(op.zone, MODE).value & 0xFF);
+    const TunnelResult result = needed ? writeRegister(op.zone, REG_TIMER, op.minutes, op.tries - 1) : TunnelResult::ok;
+    if (result != TunnelResult::ok && result != TunnelResult::exception && op.tries < WRITE_TRIES)
+    {
+      retryLater();
+      return;
+    }
+    if (result != TunnelResult::ok)
+    {
+      W_LOG("I2C: zone %s: timer of %d minutes not written: %s", zoneNames[op.zone], op.minutes, tunnelResultText(result));
+      if (op.minutes > 0)
+        op.todo[MODE] = -1;
+    }
+    else if (needed)
+    {
+      portENTER_CRITICAL(&mux);
+      zones[op.zone].minutes = op.minutes;
+      portEXIT_CRITICAL(&mux);
+    }
+    op.minutes = -1;
+    nextWrite();
+  }
+
   bool stepCommand()
   {
     if (op.phase == Phase::idle)
@@ -333,6 +422,7 @@ namespace
           if (op.todo[r] >= 0)
             op.phase = Phase::read;
         }
+        op.minutes = op.todo[MODE] == MODE_TIMER ? zones[zone].pendingMinutes : -1;
         portEXIT_CRITICAL(&mux);
         op.zone = zone;
         op.tries = 0;
@@ -350,12 +440,20 @@ namespace
         nextWrite();
       return true;
     }
+    if (op.phase == Phase::minutes)
+    {
+      stepMinutes();
+      return true;
+    }
 
     const uint16_t value = op.todo[op.reg];
     const char *what = op.reg == MODE ? "mode" : "demand";
+    const bool timer = op.reg == MODE && (value & 0xFF) == MODE_TIMER;
     if (getValue(op.zone, op.reg).value != value)
     {
       N_LOG("I2C: zone %s: %s changed by a remote, command dropped", name, what);
+      if (timer)
+        op.minutes = 0;
       finishWrite(false);
       return true;
     }
@@ -378,7 +476,10 @@ namespace
       else if (result == TunnelResult::exception)
       {
         W_LOG("I2C: zone %s: %s %04X refused by the bridge", name, what, value);
-        finishWrite(true);
+        if (timer)
+          dropTimer();
+        else
+          finishWrite(true);
       }
       else if (op.tries >= WRITE_TRIES)
       {
@@ -386,17 +487,19 @@ namespace
         op.tries = 0;
       }
       else
-      {
-        pauseStart = millis();
-        pauseMs = 50 + op.tries * 37 % 200; // not every time at the same point of the fan's polling
-      }
+        retryLater();
       return true;
     }
 
     if (readZone(op.zone) || op.tries >= READ_TRIES)
     {
-      // Without a confirmation too: ventilation matters more than the display of a remote
+      // Without a confirmation too, except for a timer: ventilation matters more than the display of a remote
       const Value v = getValue(op.zone, op.reg);
+      if (timer && v.unconfirmed)
+      {
+        dropTimer();
+        return true;
+      }
       if (v.unconfirmed)
         W_LOG("I2C: zone %s: %s %04X not confirmed by the bridge", name, what, value);
       finishWrite(v.value == value);
@@ -419,7 +522,7 @@ namespace
     if (mode.unconfirmed || !(changed || millis() - z.lastRepair >= REPAIR_INTERVAL_MS))
       return;
     z.lastRepair = millis();
-    if (!isWritable(REG_MODE, mode.value))
+    if (!isSendableMode(mode.value & 0xFF)) // not a timer either: its end is up to the bridge
       return;
     // Not the demand: the bridge does not have the one of the add-on, and a remembered one can be out of date
     sendToFanSoon(zone, MODE, mode.value, 1);
@@ -507,13 +610,16 @@ const char *zoneControlUnavailable()
   return nullptr;
 }
 
-void zoneControlSet(uint8_t zone, int mode, int demand)
+void zoneControlSet(uint8_t zone, int mode, int demand, int minutes)
 {
   if (zone >= ZONE_COUNT)
     return;
   portENTER_CRITICAL(&mux);
   if (mode >= 0)
+  {
     zones[zone].pending[MODE] = mode;
+    zones[zone].pendingMinutes = minutes;
+  }
   if (demand >= 0)
     zones[zone].pending[DEMAND] = demand;
   portEXIT_CRITICAL(&mux);
@@ -550,6 +656,7 @@ bool getZoneJSON(uint8_t zone, JsonObject root)
   const Value mode = zones[zone].values[MODE];
   const Value demand = zones[zone].values[DEMAND];
   const uint16_t co2 = zones[zone].co2;
+  const uint16_t minutes = zones[zone].minutes;
   const bool fromAddon = zones[zone].fromAddon;
   const bool everRead = zones[zone].everRead;
   const bool readFailed = zones[zone].readFailed;
@@ -562,6 +669,12 @@ bool getZoneJSON(uint8_t zone, JsonObject root)
     root["mode"] = modeName(mode.value & 0xFF);
   else
     root["mode"] = nullptr;
+  if (!mode.known || !isTimerMode(mode.value & 0xFF))
+    root["timer"] = 0;
+  else if (minutes > 0 && minutes != 0xFFFF)
+    root["timer"] = minutes;
+  else
+    root["timer"] = nullptr; // just started by a remote, or not reported by the bridge
   if (demand.known && demand.value <= 100)
     root["demand"] = demand.value;
   else
