@@ -9,14 +9,15 @@ typedef enum
     START = 0x200,
     STOP = 0x400,
     RECEIVED = 0x800, // with START: a reply the add-on received during a pause, not sniffed off the bus
-    BUSTIME = 0x1000  // with STOP: its bus time (esp_timer, low 32 bits of us) is next in stop_time_queue
+    BUSTIME = 0x1000  // with STOP: its bus time is in stop_times, the low byte is the index
 } i2c_state_t;
 
 typedef uint16_t gpdata_t;
 static QueueHandle_t gpio_evt_queue = nullptr;
-// When each sniffed frame ended on the bus, for the frame watch: the task may process frames late. The time goes in
-// before its STOP event, so if the event is lost the queues drift towards older times, never newer ones.
-static QueueHandle_t stop_time_queue = nullptr;
+// When each sniffed frame ended on the bus, for the frame watch: the task may process frames late. Not in a queue of its
+// own: a STOP event that gets lost would shift all later times.
+static volatile uint32_t stop_times[256];
+static uint8_t stop_count = 0;
 
 #define SCL(pin) (1 << pin)
 #define SDA(pin) (1 << pin)
@@ -78,9 +79,8 @@ static void IRAM_ATTR gpio_sda_handler(void *arg)
             if (last == SCL(i2cManager.sniffer_scl_pin) && st == (SCL(i2cManager.sniffer_scl_pin) | SDA(i2cManager.sniffer_sda_pin)))
             {
                 state = STOP | ((tm - tm1) << 16);
-                const uint32_t bus_us = tm;
-                if (stop_time_queue && xQueueSendFromISR(stop_time_queue, &bus_us, NULL) == pdTRUE)
-                    state |= BUSTIME;
+                stop_times[stop_count] = tm;
+                state |= BUSTIME | stop_count++;
                 xQueueSendFromISR(gpio_evt_queue, &state, NULL);
                 break;
             }
@@ -113,7 +113,6 @@ static void sniffer_task(void *arg)
     // Initialize last with actual pin values
     last = SCL(i2cManager.sniffer_scl_pin) | SDA(i2cManager.sniffer_sda_pin);
 
-    stop_time_queue = xQueueCreate(260, sizeof(uint32_t));
     gpio_evt_queue = xQueueCreate(256, sizeof(uint32_t));
     gpio_config_t config = {BIT64(i2cManager.sniffer_scl_pin) | BIT64(i2cManager.sniffer_sda_pin), GPIO_MODE_INPUT, GPIO_PULLUP_DISABLE, GPIO_PULLDOWN_DISABLE,
                             GPIO_INTR_DISABLE};
@@ -154,9 +153,7 @@ static void sniffer_task(void *arg)
             }
             if (x & STOP)
             {
-                uint32_t bus_us = 0; // 0: unknown
-                if ((x & BUSTIME) && xQueueReceive(stop_time_queue, &bus_us, 0) != pdTRUE)
-                    bus_us = 0;
+                const uint32_t bus_us = (x & BUSTIME) ? stop_times[x & 0xFF] : 0; // 0: unknown
                 const I2cFrameWatch watch = frame_watch;
                 if (watch && !frame_received && frame_len)
                     watch(frame, frame_len, bus_us);
